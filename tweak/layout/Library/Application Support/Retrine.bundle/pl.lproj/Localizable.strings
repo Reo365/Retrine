@@ -6198,6 +6198,8 @@ Przeniesione z niego na stronę Premium, reklamy i prywatność: Ukryj reklamy (
 "party.title" = "Wspólne słuchanie";
 "party.unavailable" = "Utwór niedostępny";
 "party.waiting" = "Oczekiwanie na utwór";
+"player.audio_quality.summary.dolby_atmos" = "Dźwięk Dolby Atmos, zmiksowany w przestrzennym polu dźwiękowym.";
+"player.audio_quality.tier.dolby_atmos" = "Dźwięk Dolby Atmos, zmiksowany w przestrzennym polu dźwiękowym.";
 "settings.external.default" = "(wbudowany)";
 "settings.external.footer" = "Gdy utwór gra, Retrine prosi serwer o ten sam utwór po tytule, wykonawcy i ISRC i pobiera go. Gdy jest gotowy, odtwarzanie przechodzi na pobrany plik, a własny dźwięk Spotify ucicha, dopóki utwór się nie zmieni ani nie przewiniesz. Dolby Atmos gra tylko wtedy, gdy serwer go oferuje dla utworu.";
 "settings.external.origin" = "Nagłówek Origin";

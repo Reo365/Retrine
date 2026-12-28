@@ -1,25 +1,26 @@
 // The coordinator: watches what plays, asks the server for the playing song, downloads it
 // whole, and — once the download is ready — moves the sound over: an AVPlayer plays the
 // file while Spotify's own output is muted, mirroring Spotify's position, pauses and
-// seeks until the song changes. Anything that changes the sound (Sing, Lossless, a speed
-// other than 1x) hands the sound back to Spotify instead.
+// seeks until the song changes. The handovers fade, the way Spotify's own play and pause
+// do. Anything that changes the sound (Sing, Lossless, a speed other than 1x) hands the
+// sound back to Spotify instead.
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
-#import "Shared/Lossless/SGLossless.h"
 #import "Shared/Player/AudioQuality.h"
 #import "Shared/Sing/Sing.h"
+#import "Shared/Lossless/SGLossless.h"
 #import <AVFoundation/AVFoundation.h>
 #import "ExternalAudio.h"
 #import "SGExternalAudioInternal.h"
 #import "SGExternalGeeked.h"
 #import "SGExternalDecrypt.h"
 
-// Geeked's quality names mapped onto the badge's tiers. Atmos has no tier of its own; the
-// badge's top lossless tier stands in (the details name the source a local file).
+// Geeked's quality names mapped onto the badge's tiers. Atmos has a tier of its own now,
+// drawn like Apple Music's: the spatial-audio glyph and the English name in every language.
 static SGAudioTier SGExternalTierForQuality(NSString *quality) {
     if (quality.length == 0) return SGAudioTierNone;
-    if ([quality hasPrefix:@"DOLBY_ATMOS"]) return SGAudioTierLossless24;
+    if ([quality hasPrefix:@"DOLBY_ATMOS"]) return SGAudioTierDolbyAtmos;
     if ([quality isEqualToString:@"HI_RES_LOSSLESS"]) return SGAudioTierLossless24;
     if ([quality isEqualToString:@"LOSSLESS"]) return SGAudioTierLossless;
     if ([quality isEqualToString:@"HIGH"]) return SGAudioTierVeryHigh;
@@ -29,6 +30,7 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
 }
 
 @interface SGExternalCoordinator : NSObject <SGPlayerStateObserver>
+- (void)seekCommand;
 @end
 
 @implementation SGExternalCoordinator {
@@ -39,8 +41,24 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
     BOOL _takenOver;
     BOOL _fetching;              // a resolve-download chain is in flight
     double _fileDuration;        // the taken-over file's length; the handback line for short files
+    BOOL _pendingPlay;           // the song was playing when the takeover began
+    BOOL _pendingSeek;           // the takeover's seek lands once the item is ready
+    BOOL _forceSync;             // a seek command arrived; the next report moves the file at once
+    BOOL _statusObserved;
+    NSTimer *_fadeTimer;
+    void (^_fadeDone)(void);
     id _endObserver;             // the item-end handback, removed at teardown
     NSUInteger _generation;      // bumped on every teardown; stale async work checks it
+}
+
+static void *kItemStatusContext = &kItemStatusContext;
+
+// The position Spotify's player is at right now: its reports stamp a position and it runs
+// on from there at the playback speed (SPTPlayer.h), so the property is already live.
+- (double)mirrorTarget {
+    SPTPlayerState *state = SGPlayerState();
+    if (!state) return NAN;
+    return SGSingSourcePosition(state);
 }
 
 - (NSURL *)takeoverFileForURI:(NSString *)uri codec:(NSString *)codec {
@@ -53,31 +71,83 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
         [NSString stringWithFormat:@"%@.%@", name, ext]]];
 }
 
+- (void)dropLastTrack {
+    _uri = nil;
+    _gaveUp = NO;
+    [self endTakeover];
+}
+
+// The file's volume glides between levels over a tenth of a second, the way Spotify's own
+// play and pause soften their edges. The completion runs whatever had to wait for the
+// glide (a pause, a file's removal).
+- (void)fadePlayer:(AVPlayer *)player to:(float)target done:(void (^)(void))done {
+    [_fadeTimer invalidate];
+    _fadeTimer = nil;
+    void (^previous)(void) = _fadeDone;
+    _fadeDone = nil;
+    if (previous) previous();
+    if (!player) {
+        if (done) done();
+        return;
+    }
+    float from = player.volume;
+    if (fabsf(target - from) < 0.02f) {
+        player.volume = target;
+        if (done) done();
+        return;
+    }
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    _fadeDone = done;
+    _fadeTimer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *timer) {
+        double t = (CFAbsoluteTimeGetCurrent() - start) / 0.15;
+        if (t >= 1 || !player) {
+            player.volume = target;
+            [timer invalidate];
+            if (timer == self->_fadeTimer) self->_fadeTimer = nil;
+            void (^completion)(void) = self->_fadeDone;
+            self->_fadeDone = nil;
+            if (completion) completion();
+            return;
+        }
+        player.volume = from + (target - from) * (float)t;
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_fadeTimer forMode:NSRunLoopCommonModes];
+}
+
 - (void)endTakeover {
     _generation++;
     _takenOver = NO;
     _fetching = NO;
+    _pendingPlay = NO;
+    _pendingSeek = NO;
+    _forceSync = NO;
     _fileDuration = 0;
     SGAudioQualitySetExternalTier(SGAudioTierNone);
     if (_endObserver) {
         [NSNotificationCenter.defaultCenter removeObserver:_endObserver];
         _endObserver = nil;
     }
-    if (_player) { [_player pause]; _player = nil; }
-    SGPlayerSetGain(1);
-    if (_takeoverFile) {
-        NSURL *file = _takeoverFile;
-        _takeoverFile = nil;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
-            [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-        });
+    AVPlayer *player = _player;
+    _player = nil;
+    NSURL *file = _takeoverFile;
+    _takeoverFile = nil;
+    SGPlayerSetGain(1);  // Spotify's sound rises while the file's falls: one crossfade
+    if (player) {
+        if (_statusObserved) {
+            [player.currentItem removeObserver:self forKeyPath:@"status"
+                                       context:kItemStatusContext];
+            _statusObserved = NO;
+        }
+        void (^cleanup)(void) = ^{
+            if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+        };
+        if (player.rate != 0) {
+            [self fadePlayer:player to:0 done:^{ [player pause]; cleanup(); }];
+        } else {
+            [player pause];
+            cleanup();
+        }
     }
-}
-
-- (void)dropLastTrack {
-    _uri = nil;
-    _gaveUp = NO;
-    [self endTakeover];
 }
 
 - (void)takeOver:(NSURL *)file tier:(SGAudioTier)tier {
@@ -88,11 +158,16 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
     _player = [AVPlayer playerWithURL:file];
     _player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
     _fileDuration = CMTimeGetSeconds(_player.currentItem.duration);
-    [_player seekToTime:CMTimeMakeWithSeconds(MIN(position, MAX(_fileDuration - 0.3, 0)), 600)
-        toleranceBefore:CMTimeMakeWithSeconds(0.05, 600)
-        toleranceAfter:CMTimeMakeWithSeconds(0.2, 600)];
-    // the file can be shorter than Spotify's song (the server's edit differs): at its end
-    // the sound hands back to Spotify instead of falling silent
+    // A seek on an item that is not ready yet is dropped, which played songs from the
+    // beginning: the player waits paused for the item to become ready, seeks then, and
+    // only then starts (or stays paused, for a paused song).
+    _pendingPlay = !paused;
+    _pendingSeek = YES;
+    _player.volume = 0;
+    [_player.currentItem addObserver:self forKeyPath:@"status"
+                             options:NSKeyValueObservingOptionNew
+                             context:kItemStatusContext];
+    _statusObserved = YES;
     _endObserver = [NSNotificationCenter.defaultCenter
         addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
         object:_player.currentItem queue:NSOperationQueue.mainQueue
@@ -100,12 +175,33 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
             SGLog(@"external: the file ended; Spotify finishes the song");
             [self endTakeover];
         }];
-    if (!paused) [_player play];
     _takenOver = YES;
     _takeoverFile = file;
     SGAudioQualitySetExternalTier(tier);
     SGPlayerSetGain(0);
     SGLog(@"external: the sound moved over at %.1f s%s", position, paused ? " (paused)" : "");
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context {
+    if (context != kItemStatusContext) return;
+    if (!_player || object != _player.currentItem) return;
+    if (_player.currentItem.status != AVPlayerItemStatusReadyToPlay || !_pendingSeek) return;
+    _pendingSeek = NO;
+    double target = MIN(MAX([self mirrorTarget], 0), MAX(_fileDuration - 0.3, 0));
+    [_player seekToTime:CMTimeMakeWithSeconds(target, 600)
+        toleranceBefore:kCMTimeZero toleranceAfter:CMTimeMakeWithSeconds(0.2, 600)];
+    if (_pendingPlay) {
+        [_player play];
+        [self fadePlayer:_player to:1 done:nil];
+    } else {
+        _player.volume = 1;  // a paused takeover waits at full volume for the mirror
+    }
+}
+
+- (void)seekCommand {
+    if (!_takenOver) return;
+    _forceSync = YES;
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
@@ -114,8 +210,9 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
     BOOL soundModified = state.playbackSpeed != 1 || SGSingChangesSound()
         || SGFlag(SGKeyLossless, NO);
     if (!enabled || soundModified || !uri.length) {
-        if (_takenOver) [self endTakeover];
-        if (!enabled || !uri.length) [self dropLastTrack];
+        // an empty uri here is a transient report, not a song change: keep the session
+        if (_takenOver && uri.length) [self endTakeover];
+        if (!enabled || soundModified) [self dropLastTrack];
         return;
     }
     if (![uri isEqualToString:_uri]) {
@@ -131,9 +228,10 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
     // ends it (above and in the mirror below)
     if (_takenOver) {
         if (state.isPaused) {
-            if (_player.rate != 0) [_player pause];
+            if (_player.rate != 0) [self fadePlayer:_player to:0 done:^{ [_player pause]; }];
         } else if (_player.rate == 0) {
             [_player play];
+            [self fadePlayer:_player to:1 done:nil];
         }
         return;
     }
@@ -145,24 +243,28 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     if (!_takenOver || !_player) return;
     if (state.isPaused) {
-        if (_player.rate != 0) [_player pause];
+        if (_player.rate != 0) [self fadePlayer:_player to:0 done:^{ [_player pause]; }];
         return;
     }
     if (_player.rate == 0) {
         [_player play];
+        [self fadePlayer:_player to:1 done:nil];
         return;
     }
+    if (_fadeTimer) return;  // a glide is running; the next report re-checks
     double target = SGSingSourcePosition(state);
     double current = CMTimeGetSeconds(_player.currentTime);
     // a handback when Spotify runs past the file's own end (the server's edit is shorter),
-    // else a small drift becomes the rest of the song in silence
+    // else a small drift becomes the rest of the song in silence. A seek command (the
+    // lyrics' lines, the scrubber) moves the file at once instead of drifting there.
     if (_fileDuration > 0 && target > _fileDuration - 0.3) {
         SGLog(@"external: Spotify passed the file's end at %.1f s; Spotify finishes", target);
         [self endTakeover];
         return;
     }
-    if (isfinite(target) && target >= 0 && fabs(target - current) > 0.5) {
-        double clamped = MIN(target, MAX(_fileDuration - 0.3, 0));
+    if (_forceSync || fabs(target - current) > 0.5) {
+        _forceSync = NO;
+        double clamped = MIN(MAX(target, 0), MAX(_fileDuration - 0.3, 0));
         [_player seekToTime:CMTimeMakeWithSeconds(clamped, 600)
             toleranceBefore:CMTimeMakeWithSeconds(0.08, 600)
             toleranceAfter:CMTimeMakeWithSeconds(0.2, 600)];
@@ -253,25 +355,35 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
                 attributesOfItemAtPath:playable.path error:nil];
             SGLog(@"external: ready — %@ %@ (%lu bytes)", stream.quality, stream.codec,
                 (unsigned long)[attrs[NSFileSize] unsignedLongValue]);
-            self->_fetching = NO;
-            SGAudioTier tier = SGExternalTierForQuality(stream.quality);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (self->_generation != generation) return;
-                [self takeOver:playable tier:tier];
+                _fetching = NO;
+                [self takeOver:playable tier:SGExternalTierForQuality(stream.quality)];
             });
         }] resume];
 }
 
 @end
 
+// The lyrics' line taps and the scrubber's lands seek Spotify's player through this
+// controller; a seek while the takeover holds moves the file at once (the next report
+// would take a moment, and the drift it leaves is heard).
+static SGExternalCoordinator *sg_coordinator;
+
+%hook SPTEsperantoPlayer
+- (id)seekTo:(double)position relative:(long long)relative options:(id)options
+   creatorTimestampPositionMs:(double)creator {
+    [sg_coordinator seekCommand];
+    return %orig;
+}
+%end
+
 %ctor {
     %init;
     dispatch_async(dispatch_get_main_queue(), ^{
-        static SGExternalCoordinator *coordinator;
-        coordinator = [SGExternalCoordinator new];
-        SGAddPlayerStateObserver(coordinator);
-        if (SGPlayerState()) [coordinator playerStateDidChange:SGPlayerState()];
-        // The switch applies at once: a fresh on re-asks for the song that already plays.
+        sg_coordinator = [SGExternalCoordinator new];
+        SGAddPlayerStateObserver(sg_coordinator);
+        if (SGPlayerState()) [sg_coordinator playerStateDidChange:SGPlayerState()];
         __block BOOL lastEnabled = SGHidden(SGKeyExternalAudio);
         SGObservePrefs(^{
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -279,8 +391,8 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
                 BOOL enabled = SGHidden(SGKeyExternalAudio);
                 if (enabled == lastEnabled) return;
                 lastEnabled = enabled;
-                [coordinator dropLastTrack];
-                if (SGPlayerState()) [coordinator playerStateDidChange:SGPlayerState()];
+                [sg_coordinator dropLastTrack];
+                if (SGPlayerState()) [sg_coordinator playerStateDidChange:SGPlayerState()];
             });
         });
     });

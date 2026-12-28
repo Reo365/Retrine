@@ -6285,6 +6285,8 @@
 "party.title" = "Nghe cùng nhau";
 "party.unavailable" = "Bài hát không khả dụng";
 "party.waiting" = "Đang chờ bài hát";
+"player.audio_quality.summary.dolby_atmos" = "Âm thanh Dolby Atmos, được mix trong trường âm nổi.";
+"player.audio_quality.tier.dolby_atmos" = "Âm thanh Dolby Atmos, được mix trong trường âm nổi.";
 "settings.external.default" = "(có sẵn)";
 "settings.external.footer" = "Khi một bài hát đang phát, Retrine hỏi máy chủ của bạn cùng bài hát theo tên, nghệ sĩ và ISRC rồi tải về. Khi đã sẵn sàng, việc phát chuyển sang bản tải về và âm thanh của Spotify bị tắt tiếng cho đến khi đổi bài hoặc bạn tua. Dolby Atmos chỉ phát khi máy chủ cung cấp cho bài hát đó.";
 "settings.external.origin" = "Phần đầu Origin";

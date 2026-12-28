@@ -41,6 +41,7 @@ NSString *SGAudioTierName(SGAudioTier tier) {
         case SGAudioTierVeryHigh: return SGL(@"player.audio_quality.tier.very_high", @"Very high");
         case SGAudioTierLossless: return SGL(@"player.audio_quality.tier.lossless", @"Lossless");
         case SGAudioTierLossless24: return SGL(@"player.audio_quality.tier.lossless_24", @"Lossless 24-bit");
+        case SGAudioTierDolbyAtmos: return SGL(@"player.audio_quality.tier.dolby_atmos", @"Dolby Atmos");
     }
     return nil;
 }
@@ -52,7 +53,8 @@ NSString *SGAudioTierBadgeName(SGAudioTier tier) {
         case SGAudioTierNormal: return SGL(@"player.audio_quality.badge.normal", @"Normal Quality");
         case SGAudioTierHigh: return SGL(@"player.audio_quality.badge.high", @"High Quality");
         case SGAudioTierVeryHigh: return SGL(@"player.audio_quality.badge.very_high", @"Highest Quality");
-        case SGAudioTierLossless: case SGAudioTierLossless24: return SGAudioTierName(tier);
+        case SGAudioTierLossless: case SGAudioTierLossless24: case SGAudioTierDolbyAtmos:
+            return SGAudioTierName(tier);
     }
     return nil;
 }
@@ -61,6 +63,8 @@ NSString *SGAudioTierBadgeName(SGAudioTier tier) {
 static const long kLowKbps = 24, kNormalKbps = 96, kHighKbps = 160, kVeryHighKbps = 320;
 static const long long kLosslessHz = 44100;
 static const long kLosslessBits = 16, kLossless24Bits = 24;
+// Tidal's Atmos streams run at 768 kbps of E-AC-3 with joint object coding.
+static const long kAtmosKbps = 768;
 
 NSString *SGAudioTierRateText(SGAudioTier tier, long long playingHz) {
     long kbps = 0, bits = 0;
@@ -72,6 +76,7 @@ NSString *SGAudioTierRateText(SGAudioTier tier, long long playingHz) {
         case SGAudioTierVeryHigh: kbps = kVeryHighKbps; break;
         case SGAudioTierLossless: bits = kLosslessBits; break;
         case SGAudioTierLossless24: bits = kLossless24Bits; break;
+        case SGAudioTierDolbyAtmos: kbps = kAtmosKbps; break;
     }
     if (kbps) return [NSString stringWithFormat:SGL(@"player.audio_quality.about_kbps", @"About %ld kbps"), kbps];
     NSString *rate = SGAudioSampleRateText(playingHz > 0 ? playingHz : kLosslessHz);
@@ -87,6 +92,7 @@ NSString *SGAudioTierSummary(SGAudioTier tier) {
         case SGAudioTierVeryHigh: return SGL(@"player.audio_quality.summary.very_high", @"Spotify's best compressed sound, with nearly all of the detail kept.");
         case SGAudioTierLossless: return SGL(@"player.audio_quality.summary.lossless", @"CD quality, with nothing lost to compression.");
         case SGAudioTierLossless24: return SGL(@"player.audio_quality.summary.lossless_24", @"24-bit studio sound, with nothing lost to compression.");
+        case SGAudioTierDolbyAtmos: return SGL(@"player.audio_quality.summary.dolby_atmos", @"Dolby Atmos sound, mixed in a spatial field.");
     }
     return nil;
 }

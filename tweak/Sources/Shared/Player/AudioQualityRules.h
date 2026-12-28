@@ -14,6 +14,7 @@ typedef NS_ENUM(NSInteger, SGAudioTier) {
     SGAudioTierVeryHigh,
     SGAudioTierLossless,
     SGAudioTierLossless24,
+    SGAudioTierDolbyAtmos,
 };
 
 typedef NS_ENUM(NSInteger, SGAudioSource) {

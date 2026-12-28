@@ -437,7 +437,9 @@ static UILabel *summaryLabel(NSString *text, UIFontTextStyle style, UIFontWeight
 - (void)fillSummary {
     SGAudioTier tier = _shown.tier;
     UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:kSummaryGlyphSize weight:UIImageSymbolWeightMedium];
-    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform" withConfiguration:size]];
+    NSString *symbol = tier == SGAudioTierDolbyAtmos ? @"spatial.audio" : @"waveform";
+    UIImageView *glyph = [[UIImageView alloc] initWithImage:([UIImage systemImageNamed:symbol withConfiguration:size]
+        ?: [UIImage systemImageNamed:@"waveform" withConfiguration:size])];
     glyph.tintColor = UIColor.labelColor;
     glyph.contentMode = UIViewContentModeCenter;
     glyph.isAccessibilityElement = NO;
@@ -641,11 +643,15 @@ static void checkDetails(void) {
     self.layer.compositingFilter = self.adds ? @"plusL" : nil;
 }
 
-// The redesign's before every tier, the native look's before the lossless ones only.
+// The redesign's before every tier, the native look's before the lossless and Atmos ones.
+// Atmos wears Apple's spatial-audio glyph where the OS has it (iOS 16.4), the waveform where not.
 - (UIImage *)glyphIn:(UIFont *)font {
-    if (!_status && (_tier == SGAudioTierNone || (!_redesigned && !SGAudioTierIsLossless(_tier)))) return nil;
-    NSString *symbol = _status == SGAudioQualityTransitionStatusMixing ? @"infinity" : @"waveform";
-    return [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
+    if (!_status && (_tier == SGAudioTierNone || (!_redesigned && !SGAudioTierIsLossless(_tier)
+        && _tier != SGAudioTierDolbyAtmos))) return nil;
+    NSString *symbol = _status == SGAudioQualityTransitionStatusMixing ? @"infinity"
+        : _tier == SGAudioTierDolbyAtmos ? @"spatial.audio" : @"waveform";
+    UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
+    return image ?: [UIImage systemImageNamed:@"waveform" withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {

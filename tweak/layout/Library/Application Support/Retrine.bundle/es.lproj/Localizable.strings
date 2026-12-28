@@ -6363,6 +6363,8 @@ Portado de él, en la página Premium, anuncios y privacidad: Ocultar anuncios (
 "party.title" = "Sesión compartida";
 "party.unavailable" = "Pista no disponible";
 "party.waiting" = "Esperando una pista";
+"player.audio_quality.summary.dolby_atmos" = "Sonido Dolby Atmos, mezclado en un campo espacial.";
+"player.audio_quality.tier.dolby_atmos" = "Sonido Dolby Atmos, mezclado en un campo espacial.";
 "settings.external.default" = "(integrada)";
 "settings.external.footer" = "Mientras suena una canción, Retrine pide a tu servidor la misma canción por título, artista e ISRC y la descarga. Cuando está lista, la reproducción pasa a la descarga y el audio propio de Spotify queda silenciado hasta que cambia la canción o buscas. Dolby Atmos suena solo si el servidor lo ofrece para la canción.";
 "settings.external.origin" = "Cabecera Origin";

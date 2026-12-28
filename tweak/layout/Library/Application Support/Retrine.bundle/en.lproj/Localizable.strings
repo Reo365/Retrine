@@ -632,12 +632,14 @@
 "player.audio_quality.source.downloaded" = "Downloaded";
 "player.audio_quality.source.local_file" = "Local file";
 "player.audio_quality.source.streamed" = "Streamed";
+"player.audio_quality.summary.dolby_atmos" = "Dolby Atmos sound, mixed in a spatial field.";
 "player.audio_quality.summary.high" = "A higher bitrate that brings out more of the detail.";
 "player.audio_quality.summary.lossless" = "CD quality, with nothing lost to compression.";
 "player.audio_quality.summary.lossless_24" = "24-bit studio sound, with nothing lost to compression.";
 "player.audio_quality.summary.low" = "The lightest stream, made to save data.";
 "player.audio_quality.summary.normal" = "A balance of sound and data for everyday listening.";
 "player.audio_quality.summary.very_high" = "Spotify's best compressed sound, with nearly all of the detail kept.";
+"player.audio_quality.tier.dolby_atmos" = "Dolby Atmos";
 "player.audio_quality.tier.high" = "High";
 "player.audio_quality.tier.lossless" = "Lossless";
 "player.audio_quality.tier.lossless_24" = "Lossless 24-bit";

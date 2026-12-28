@@ -6503,6 +6503,8 @@
 "party.title" = "一起聽";
 "party.unavailable" = "曲目無法使用";
 "party.waiting" = "正在等待曲目";
+"player.audio_quality.summary.dolby_atmos" = "在空間聲場中混音的 Dolby Atmos 音效。";
+"player.audio_quality.tier.dolby_atmos" = "在空間聲場中混音的 Dolby Atmos 音效。";
 "settings.external.default" = "（內建）";
 "settings.external.footer" = "播放歌曲時，Retrine 會按標題、藝人與 ISRC 向你的伺服器請求同一首歌並下載。就緒後播放切換到下載的音源，在歌曲切換或你拖動進度之前 Spotify 自己的音訊保持靜音。只有伺服器為該歌曲提供 Dolby Atmos 時才會播放。";
 "settings.external.origin" = "Origin 標頭";

@@ -6334,6 +6334,8 @@ Copyright (c) GD Studio (у README рік не вказано)
 "party.title" = "Спільне прослуховування";
 "party.unavailable" = "Трек недоступний";
 "party.waiting" = "Очікування треку";
+"player.audio_quality.summary.dolby_atmos" = "Звук Dolby Atmos, зведений у просторовому полі.";
+"player.audio_quality.tier.dolby_atmos" = "Звук Dolby Atmos, зведений у просторовому полі.";
 "settings.external.default" = "(вбудований)";
 "settings.external.footer" = "Поки грає пісня, Retrine запитує у вашого сервера ту саму пісню за назвою, виконавцем і ISRC і завантажує її. Коли вона готова, відтворення переходить на завантаження, а власний звук Spotify замовкає, доки пісня не зміниться або ви не перемотаєте. Dolby Atmos грає лише якщо сервер пропонує його для пісні.";
 "settings.external.origin" = "Заголовок Origin";

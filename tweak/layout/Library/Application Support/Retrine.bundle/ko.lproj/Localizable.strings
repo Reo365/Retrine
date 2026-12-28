@@ -6290,6 +6290,8 @@ Premium, 광고 및 개인정보 페이지에서 포팅된 기능: 광고 숨기
 "party.title" = "함께 듣기";
 "party.unavailable" = "트랙을 사용할 수 없음";
 "party.waiting" = "트랙 대기 중";
+"player.audio_quality.summary.dolby_atmos" = "공간 음장으로 믹스된 Dolby Atmos 사운드입니다.";
+"player.audio_quality.tier.dolby_atmos" = "공간 음장으로 믹스된 Dolby Atmos 사운드입니다.";
 "settings.external.default" = "(내장)";
 "settings.external.footer" = "곡이 재생되는 동안 Retrine이 제목·아티스트·ISRC로 같은 곡을 서버에 요청해 내려받습니다. 준비되면 재생이 내려받은 음원으로 옮겨가고, 곡이 바뀌거나 탐색하기 전까지 Spotify 자체 오디오는 무음이 됩니다. 돌비 애트모스는 서버가 해당 곡을 제공할 때만 재생됩니다.";
 "settings.external.origin" = "Origin 헤더";
