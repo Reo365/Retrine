@@ -146,6 +146,7 @@ void SGExternalGeekedFetch(SGExternalGeekedRequest *request,
         if (q >= qualities.count) { attempt(c + 1, 0, jwt); return; }
         NSDictionary *candidate = candidates[c];
         NSString *quality = qualities[q];
+        SGLog(@"external: asking %@ for %@", quality, candidate[@"track"]);
         NSURL *url = SGExternalRequestURL(candidate, request.durationSeconds, quality);
         if (!url) { attempt = nil; done(nil, @"the server address does not parse"); return; }
         NSMutableURLRequest *fetch = [[NSMutableURLRequest alloc] initWithURL:url
@@ -190,10 +191,6 @@ void SGExternalGeekedFetch(SGExternalGeekedRequest *request,
                 }
                 NSInteger durationMs = [track[@"duration_ms"] isKindOfClass:NSNumber.class]
                     ? [track[@"duration_ms"] integerValue] : 0;
-                if (request.durationSeconds > 0 && durationMs > 0
-                    && labs(durationMs - request.durationSeconds * 1000) > 5000)
-                    SGLog(@"external: the server's song runs %.1f s from Spotify's",
-                        (durationMs - request.durationSeconds * 1000) / 1000.0);
                 SGExternalStream *stream = [SGExternalStream new];
                 stream.url = media;
                 stream.kind = [item[@"kind"] isKindOfClass:NSString.class] ? item[@"kind"] : @"audio";
@@ -204,6 +201,8 @@ void SGExternalGeekedFetch(SGExternalGeekedRequest *request,
                 stream.durationMs = durationMs;
                 stream.codec = [item[@"codec"] isKindOfClass:NSString.class] ? item[@"codec"] : nil;
                 stream.encryption = [item[@"encryption"] isKindOfClass:NSDictionary.class] ? item[@"encryption"] : nil;
+                if (![stream.quality isEqualToString:quality])
+                    SGLog(@"external: %@ answered with %@ instead", quality, stream.quality);
                 attempt = nil;
                 done(stream, nil);
             }] resume];
