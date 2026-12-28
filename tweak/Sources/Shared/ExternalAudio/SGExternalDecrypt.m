@@ -142,7 +142,6 @@ NSData *SGExternalDecryptCENC(NSData *sealed, NSString *keyHex, NSError **error)
     NSMutableData *out = [NSMutableData dataWithCapacity:length];
     SGWalk walk = { bytes, length, 0 };
     uint64_t decodeTime = 0;
-    uint32_t frames = 0;
     BOOL anyEncrypted = NO;
 
     uint32_t boxSize; const uint8_t *boxType; NSUInteger boxOff;
@@ -171,7 +170,7 @@ NSData *SGExternalDecryptCENC(NSData *sealed, NSString *keyHex, NSError **error)
         BOOL hasTfhd = SGFindSibling(traf, "tfhd", &tfhdSize, &tfhdOff);
         BOOL hasTrun = SGFindSibling(traf, "trun", &trunSize, &trunOff);
         BOOL hasSenc = SGFindSibling(traf, "senc", &sencSize, &sencOff);
-        BOOL hasTfdt = SGFindSibling(traf, "tfdt", &tfdtSize, &tfdtOff);
+        SGFindSibling(traf, "tfdt", &tfdtSize, &tfdtOff);
         if (!hasTfhd || !hasTrun) {
             SGFail(error, 4, @"a traf without tfhd/trun");
             return nil;
@@ -229,7 +228,7 @@ NSData *SGExternalDecryptCENC(NSData *sealed, NSString *keyHex, NSError **error)
             }
         } else {
             // plain fragment: scan the EC-3 frames for the real sizes
-            NSUInteger p = dataStart, found = NSNotFound;
+            NSUInteger found = NSNotFound;
             for (NSUInteger i = dataStart; i + 2 <= dataStart + dataLen; i++) {
                 if (bytes[i] == 0x0b && bytes[i+1] == 0x77) { found = i; break; }
             }
@@ -250,7 +249,6 @@ NSData *SGExternalDecryptCENC(NSData *sealed, NSString *keyHex, NSError **error)
                 return nil;
             }
         }
-        frames += trCount;
 
         // rebuild: moof header (mfhd) + new traf (no senc/saiz/saio, fixed trun/tfhd/tfdt)
         uint32_t removed = 0;
