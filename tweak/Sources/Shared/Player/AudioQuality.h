@@ -55,6 +55,10 @@ CGFloat SGAudioQualityStandardFill(void);
 UIView *SGAudioQualityShownBadge(UIView *unitView);
 // The playing tier as last reported (None when off, remote, or not a song).
 SGAudioTier SGAudioQualityCurrentTier(void);
+// Main thread. While external audio (Shared/ExternalAudio) plays the song, the badge reports
+// the loaded source's tier and names its details a local file, instead of Spotify's stream.
+// None hands the badge back to Spotify's report. Applied at once; survives reports.
+void SGAudioQualitySetExternalTier(SGAudioTier tier);
 // Re-lays out open badges (e.g. when a pending "Next: …" pick changes).
 void SGAudioQualityRefresh(void);
 // Connects the redesigned badge to its quality menu, pending-next text, chorus-room check, and stack touch router.

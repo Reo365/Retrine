@@ -42,6 +42,9 @@ typedef struct {
 } SGQualityShown;
 
 static BOOL sg_on;
+static SGAudioTier sg_externalTier;
+static SGAudioTier lastExternalTier;
+static NSString *lastExternalTrack;
 static BOOL sg_inactive;
 static BOOL sg_presentationDirty;
 static SGQualityShown sg_shown;
@@ -98,6 +101,14 @@ static NSString *const keys[FactCount] = {
     [Resampled] = @"isResampled", [Restriction] = @"qualityRestrictionReason"
 };
 
+static void update(SPTPlayerState *state);
+
+void SGAudioQualitySetExternalTier(SGAudioTier tier) {
+    if (sg_externalTier == tier) return;
+    sg_externalTier = tier;
+    update(SGPlayerState());
+}
+
 static void update(SPTPlayerState *state) {
     ensureQualityActivityObserver();
     SGQualityShown shown = {0};
@@ -106,6 +117,30 @@ static void update(SPTPlayerState *state) {
     static NSString *lastURI;
     static id last[FactCount];
     if (sg_on && state) {
+        if (sg_externalTier != SGAudioTierNone) {
+            // the song's sound comes from the mod's external source: the badge reports it,
+            // not Spotify's stream (whose decoder is muted or skipped altogether)
+            shown.tier = sg_externalTier;
+            shown.source = SGAudioSourceLocalFile;
+            track = SGURIString(state.track.URI);
+            if (!observed || lastExternalTier != sg_externalTier
+                || !(track && lastURI && [track isEqualToString:lastURI])) {
+                observed = YES;
+                lastExternalTier = sg_externalTier;
+                lastURI = [track copy];
+                SGLog(@"audio quality: external source, tier %ld", (long)sg_externalTier);
+            }
+            sg_shown = shown;
+            sg_shownTrack = [track copy];
+            if (!qualityAppIsActive()) {
+                sg_presentationDirty = YES;
+                return;
+            }
+            sg_presentationDirty = NO;
+            checkDetails();
+            for (UIView *unit in sg_units.allObjects) [unit setNeedsLayout];
+            return;
+        }
         id quality = [state respondsToSelector:NSSelectorFromString(@"playbackQuality")] ? [state valueForKey:@"playbackQuality"] : nil;
         NSString *uri = SGURIString(state.track.URI);
         BOOL local = SGPlayerPlaybackIsLocal(), remote = SGPlayerPlaybackIsRemote();
