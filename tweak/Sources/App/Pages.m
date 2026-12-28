@@ -40,6 +40,7 @@
 #import "Native/Player/NowPlaying.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/Lossless/SGLossless.h"
+#import "Shared/ExternalAudio/ExternalAudio.h"
 #import "Shared/VitrineDJ/SGDJMatches.h"
 #import "Shared/VitrineDJ/VitrineDJ.h"
 #import "Shared/LocalFiles/LocalAudioImport.h"
@@ -429,11 +430,13 @@ UIViewController *SGPlaybackSettingsPage(void) {
     songs.value = ^NSString *{ return @(SGBlockedSongs().count).stringValue; };
 
     SGModRow *local = named(SGPageRow(SGL(@"settings.localfiles.title", @"Local files"), ^UIViewController *{ return SGLocalFilesSettingsPage(); }), @"player.localfiles");
+    SGModRow *external = named(SGPageRow(SGL(@"settings.external.title", @"External audio"), ^UIViewController *{ return SGExternalAudioSettingsPage(); }), @"player.externalaudio");
     SGPlaybackPage *page = [[SGPlaybackPage alloc] initWithTitle:SGL(@"settings.playback.title", @"Playback & local files") intro:nil sections:@[
         SGPlaybackRulesSection(blocked, songs),
         SGNotedSection(SGL(@"settings.playback.local", @"Local audio & lossless"), @[
             SGNeedsRestart(SGOptionRow(SGL(@"settings.lossless.files.title", @"Lossless files"), SGL(@"settings.lossless.files.subtitle", @"Your own FLACs in place of Spotify's stream"), SGKeyLossless)),
             local,
+            external,
         ], SGL(@"settings.lossless.footer", @"Put FLAC or ALAC files in Files › Spotify › Lossless. A file plays when its title and length match the song "
            @"and its sound matches what Spotify plays, from about 4 s after the song starts or you seek. Spotify still "
            @"streams its own copy, at its lowest quality while the next song has a file. Karaoke, Stage once it changes "

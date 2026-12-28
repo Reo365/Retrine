@@ -2203,6 +2203,18 @@
 
 "settings.episode_step.subtitle" = "Podcasts und Hörbücher spulen nach 5 Minuten 5 Sekunden zurück, nach einer Stunde 10 und nach sechs Stunden 15 Sekunden. Wenn ein Sleep-Timer eine Folge stoppt, bietet Retrine auch bei deaktivierter Option an, dorthin zurückzukehren.";
 "settings.episode_step.title" = "Nach einer Pause zurückspulen";
+"settings.external.default" = "(eingebaut)";
+"settings.external.footer" = "Während ein Song spielt, fragt Retrine deinen Server nach demselben Song (Titel, Interpret, ISRC) und lädt ihn herunter. Sobald er bereit ist, geht die Wiedergabe auf den Download über und Spotifys eigenes Audio bleibt stumm, bis der Song wechselt oder du suchst. Dolby Atmos spielt nur, wenn der Server ihn für den Song anbietet.";
+"settings.external.origin" = "Origin-Kopfzeile";
+"settings.external.origin_note" = "Wird als Origin an den Server geschickt. Leer verwendet monochrome.st.";
+"settings.external.quality" = "Bevorzugte Qualität";
+"settings.external.quality.atmos" = "Dolby Atmos zuerst";
+"settings.external.quality.hires" = "Hi-Res verlustfrei";
+"settings.external.quality.lossless" = "Verlustfrei";
+"settings.external.server" = "Server";
+"settings.external.server_note" = "Eine HTTPS-Adresse ohne Pfad. Leer verwendet die eingebaute.";
+"settings.external.subtitle" = "Spielt den Song von deinem eigenen Server statt Spotifys Stream";
+"settings.external.title" = "Externe Audioquelle";
 
 "settings.flags.action.auto" = "Auto";
 "settings.flags.action.force" = "Erzwingen";

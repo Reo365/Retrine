@@ -6425,3 +6425,15 @@ Copyright (c) GD Studio (README neuvádí rok)
 "party.title" = "Společný poslech";
 "party.unavailable" = "Skladba není dostupná";
 "party.waiting" = "Čekání na skladbu";
+"settings.external.default" = "(vestavěná)";
+"settings.external.footer" = "Zatímco hraje píseň, Retrine si od vašeho serveru vyžádá tutéž píseň podle názvu, interpreta a ISRC a stáhne ji. Jakmile je připravena, přehrávání přejde na stažený soubor a vlastní zvuk Spotify ztiché, dokud se píseň nezmění nebo nepřeskočíte. Dolby Atmos hraje jen tehdy, když ho server pro píseň nabízí.";
+"settings.external.origin" = "Hlavička Origin";
+"settings.external.origin_note" = "Posílá se jako Origin v požadavcích na server. Prázdné použije monochrome.st.";
+"settings.external.quality" = "Preferovaná kvalita";
+"settings.external.quality.atmos" = "Nejdřív Dolby Atmos";
+"settings.external.quality.hires" = "Bezeztrátové Hi-Res";
+"settings.external.quality.lossless" = "Bezeztrátové";
+"settings.external.server" = "Server";
+"settings.external.server_note" = "Adresa HTTPS bez cesty. Prázdné použije vestavěnou.";
+"settings.external.subtitle" = "Přehraje píseň z vlastního serveru místo proudu Spotify";
+"settings.external.title" = "Externí zvuk";

@@ -6461,3 +6461,15 @@
 "party.title" = "Ascolto condiviso";
 "party.unavailable" = "Brano non disponibile";
 "party.waiting" = "In attesa di un brano";
+"settings.external.default" = "(integrato)";
+"settings.external.footer" = "Mentre un brano è in riproduzione, Retrine chiede al tuo server lo stesso brano per titolo, artista e ISRC e lo scarica. Quando è pronto, la riproduzione passa al file scaricato e l'audio di Spotify resta muto finché il brano non cambia o non fai una ricerca. Dolby Atmos suona solo se il server lo offre per il brano.";
+"settings.external.origin" = "Intestazione Origin";
+"settings.external.origin_note" = "Inviata come Origin nelle richieste al server. Vuoto usa monochrome.st.";
+"settings.external.quality" = "Qualità preferita";
+"settings.external.quality.atmos" = "Prima Dolby Atmos";
+"settings.external.quality.hires" = "Lossless Hi-Res";
+"settings.external.quality.lossless" = "Lossless";
+"settings.external.server" = "Server";
+"settings.external.server_note" = "Un indirizzo HTTPS senza percorso. Vuoto usa quello integrato.";
+"settings.external.subtitle" = "Riproduce il brano dal tuo server al posto del flusso di Spotify";
+"settings.external.title" = "Audio esterno";

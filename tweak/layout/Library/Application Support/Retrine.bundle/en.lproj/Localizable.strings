@@ -2205,6 +2205,19 @@
 "settings.episode_step.subtitle" = "Podcasts and audiobooks rewind 5 seconds after 5 minutes, 10 after an hour and 15 after six hours. If a sleep timer stops an episode, Retrine offers to return to where you set it even with this off.";
 "settings.episode_step.title" = "Rewind after a pause";
 
+"settings.external.default" = "(built-in)";
+"settings.external.footer" = "While a song plays, Retrine asks your server for the same song by title, artist and ISRC and downloads it. Playback moves to the download when it is ready and Spotify's own audio is muted until the song changes or you seek. Dolby Atmos plays only when the server offers it for the song.";
+"settings.external.origin" = "Origin header";
+"settings.external.origin_note" = "Sent as Origin on requests to the server. Blank uses monochrome.st.";
+"settings.external.quality" = "Preferred quality";
+"settings.external.quality.atmos" = "Dolby Atmos first";
+"settings.external.quality.hires" = "Hi-Res lossless";
+"settings.external.quality.lossless" = "Lossless";
+"settings.external.server" = "Server";
+"settings.external.server_note" = "An HTTPS address without a path. Blank uses the built-in one.";
+"settings.external.subtitle" = "Play the song from your own server over Spotify's stream";
+"settings.external.title" = "External audio";
+
 "settings.flags.action.auto" = "Auto";
 "settings.flags.action.force" = "Force";
 "settings.flags.edit.hint.unknown" = "true or false, a number, or a text value";

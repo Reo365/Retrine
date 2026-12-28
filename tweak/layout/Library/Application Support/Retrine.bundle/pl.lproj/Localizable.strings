@@ -6198,3 +6198,15 @@ Przeniesione z niego na stronę Premium, reklamy i prywatność: Ukryj reklamy (
 "party.title" = "Wspólne słuchanie";
 "party.unavailable" = "Utwór niedostępny";
 "party.waiting" = "Oczekiwanie na utwór";
+"settings.external.default" = "(wbudowany)";
+"settings.external.footer" = "Gdy utwór gra, Retrine prosi serwer o ten sam utwór po tytule, wykonawcy i ISRC i pobiera go. Gdy jest gotowy, odtwarzanie przechodzi na pobrany plik, a własny dźwięk Spotify ucicha, dopóki utwór się nie zmieni ani nie przewiniesz. Dolby Atmos gra tylko wtedy, gdy serwer go oferuje dla utworu.";
+"settings.external.origin" = "Nagłówek Origin";
+"settings.external.origin_note" = "Wysyłany jako Origin w żądaniach do serwera. Puste używa monochrome.st.";
+"settings.external.quality" = "Preferowana jakość";
+"settings.external.quality.atmos" = "Najpierw Dolby Atmos";
+"settings.external.quality.hires" = "Bezstratne Hi-Res";
+"settings.external.quality.lossless" = "Bezstratne";
+"settings.external.server" = "Serwer";
+"settings.external.server_note" = "Adres HTTPS bez ścieżki. Puste używa wbudowanego.";
+"settings.external.subtitle" = "Odtwarza utwór z własnego serwera zamiast strumienia Spotify";
+"settings.external.title" = "Dźwięk z zewnątrz";

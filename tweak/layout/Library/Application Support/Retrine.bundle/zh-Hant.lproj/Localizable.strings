@@ -6503,3 +6503,15 @@
 "party.title" = "一起聽";
 "party.unavailable" = "曲目無法使用";
 "party.waiting" = "正在等待曲目";
+"settings.external.default" = "（內建）";
+"settings.external.footer" = "播放歌曲時，Retrine 會按標題、藝人與 ISRC 向你的伺服器請求同一首歌並下載。就緒後播放切換到下載的音源，在歌曲切換或你拖動進度之前 Spotify 自己的音訊保持靜音。只有伺服器為該歌曲提供 Dolby Atmos 時才會播放。";
+"settings.external.origin" = "Origin 標頭";
+"settings.external.origin_note" = "以 Origin 傳送給伺服器的請求。留空使用 monochrome.st。";
+"settings.external.quality" = "偏好音質";
+"settings.external.quality.atmos" = "優先 Dolby Atmos";
+"settings.external.quality.hires" = "Hi-Res 無損";
+"settings.external.quality.lossless" = "無損";
+"settings.external.server" = "伺服器";
+"settings.external.server_note" = "不含路徑的 HTTPS 位址。留空使用內建位址。";
+"settings.external.subtitle" = "從你自己的伺服器播放正在播放的歌曲，取代 Spotify 的音訊";
+"settings.external.title" = "外部音源";

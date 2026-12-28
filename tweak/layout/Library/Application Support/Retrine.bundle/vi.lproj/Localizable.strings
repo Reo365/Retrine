@@ -6285,3 +6285,15 @@
 "party.title" = "Nghe cùng nhau";
 "party.unavailable" = "Bài hát không khả dụng";
 "party.waiting" = "Đang chờ bài hát";
+"settings.external.default" = "(có sẵn)";
+"settings.external.footer" = "Khi một bài hát đang phát, Retrine hỏi máy chủ của bạn cùng bài hát theo tên, nghệ sĩ và ISRC rồi tải về. Khi đã sẵn sàng, việc phát chuyển sang bản tải về và âm thanh của Spotify bị tắt tiếng cho đến khi đổi bài hoặc bạn tua. Dolby Atmos chỉ phát khi máy chủ cung cấp cho bài hát đó.";
+"settings.external.origin" = "Phần đầu Origin";
+"settings.external.origin_note" = "Gửi làm Origin khi yêu cầu tới máy chủ. Để trống dùng monochrome.st.";
+"settings.external.quality" = "Chất lượng ưa thích";
+"settings.external.quality.atmos" = "Ưu tiên Dolby Atmos";
+"settings.external.quality.hires" = "Không mất dữ liệu Hi-Res";
+"settings.external.quality.lossless" = "Không mất dữ liệu";
+"settings.external.server" = "Máy chủ";
+"settings.external.server_note" = "Địa chỉ HTTPS không có đường dẫn. Để trống dùng máy chủ có sẵn.";
+"settings.external.subtitle" = "Phát bài hát từ máy chủ của bạn thay cho luồng của Spotify";
+"settings.external.title" = "Âm thanh bên ngoài";

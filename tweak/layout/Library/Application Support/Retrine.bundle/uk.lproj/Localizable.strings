@@ -6334,3 +6334,15 @@ Copyright (c) GD Studio (у README рік не вказано)
 "party.title" = "Спільне прослуховування";
 "party.unavailable" = "Трек недоступний";
 "party.waiting" = "Очікування треку";
+"settings.external.default" = "(вбудований)";
+"settings.external.footer" = "Поки грає пісня, Retrine запитує у вашого сервера ту саму пісню за назвою, виконавцем і ISRC і завантажує її. Коли вона готова, відтворення переходить на завантаження, а власний звук Spotify замовкає, доки пісня не зміниться або ви не перемотаєте. Dolby Atmos грає лише якщо сервер пропонує його для пісні.";
+"settings.external.origin" = "Заголовок Origin";
+"settings.external.origin_note" = "Надсилається як Origin у запитах до сервера. Порожнє — monochrome.st.";
+"settings.external.quality" = "Бажана якість";
+"settings.external.quality.atmos" = "Спочатку Dolby Atmos";
+"settings.external.quality.hires" = "Без втрат Hi-Res";
+"settings.external.quality.lossless" = "Без втрат";
+"settings.external.server" = "Сервер";
+"settings.external.server_note" = "Адреса HTTPS без шляху. Порожнє — вбудований.";
+"settings.external.subtitle" = "Відтворює пісню з вашого сервера замість потоку Spotify";
+"settings.external.title" = "Зовнішній звук";
