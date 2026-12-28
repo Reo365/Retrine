@@ -157,7 +157,7 @@ static void *kItemStatusContext = &kItemStatusContext;
     if (position < 0) position = 0;
     _player = [AVPlayer playerWithURL:file];
     _player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
-    _fileDuration = CMTimeGetSeconds(_player.currentItem.duration);
+    _fileDuration = CMTimeGetSeconds(_player.currentItem.duration);  // NaN until the item loads
     // A seek on an item that is not ready yet is dropped, which played songs from the
     // beginning: the player waits paused for the item to become ready, seeks then, and
     // only then starts (or stays paused, for a paused song).
@@ -188,6 +188,9 @@ static void *kItemStatusContext = &kItemStatusContext;
     if (!_player || object != _player.currentItem) return;
     if (_player.currentItem.status != AVPlayerItemStatusReadyToPlay || !_pendingSeek) return;
     _pendingSeek = NO;
+    // at creation the duration is still NaN; only now does the item know its length
+    _fileDuration = CMTimeGetSeconds(_player.currentItem.duration);
+    if (!isfinite(_fileDuration) || _fileDuration <= 0) _fileDuration = 0;
     double target = MIN(MAX([self mirrorTarget], 0), MAX(_fileDuration - 0.3, 0));
     [_player seekToTime:CMTimeMakeWithSeconds(target, 600)
         toleranceBefore:kCMTimeZero toleranceAfter:CMTimeMakeWithSeconds(0.2, 600)];
@@ -254,6 +257,8 @@ static void *kItemStatusContext = &kItemStatusContext;
     if (_fadeTimer) return;  // a glide is running; the next report re-checks
     double target = SGSingSourcePosition(state);
     double current = CMTimeGetSeconds(_player.currentTime);
+    if (!isfinite(_fileDuration) || _fileDuration <= 0)
+        _fileDuration = CMTimeGetSeconds(_player.currentItem.duration);
     // a handback when Spotify runs past the file's own end (the server's edit is shorter),
     // else a small drift becomes the rest of the song in silence. A seek command (the
     // lyrics' lines, the scrubber) moves the file at once instead of drifting there.

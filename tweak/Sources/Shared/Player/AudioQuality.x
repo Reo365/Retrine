@@ -419,6 +419,8 @@ static __weak SGAudioQualityPanel *sg_panel;
     return rows;
 }
 
+static UIImage *SGSpatialGlyph(CGFloat pointSize);
+
 static UILabel *summaryLabel(NSString *text, UIFontTextStyle style, UIFontWeight weight, UIColor *color) {
     UILabel *label = [UILabel new];
     label.text = text;
@@ -438,8 +440,11 @@ static UILabel *summaryLabel(NSString *text, UIFontTextStyle style, UIFontWeight
     SGAudioTier tier = _shown.tier;
     UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:kSummaryGlyphSize weight:UIImageSymbolWeightMedium];
     NSString *symbol = tier == SGAudioTierDolbyAtmos ? @"spatial.audio" : @"waveform";
-    UIImageView *glyph = [[UIImageView alloc] initWithImage:([UIImage systemImageNamed:symbol withConfiguration:size]
-        ?: [UIImage systemImageNamed:@"waveform" withConfiguration:size])];
+    UIImage *summaryGlyph = [UIImage systemImageNamed:symbol withConfiguration:size];
+    if (!summaryGlyph && tier == SGAudioTierDolbyAtmos)
+        summaryGlyph = SGSpatialGlyph(kSummaryGlyphSize);
+    UIImageView *glyph = [[UIImageView alloc] initWithImage:summaryGlyph
+        ?: [UIImage systemImageNamed:@"waveform" withConfiguration:size]];
     glyph.tintColor = UIColor.labelColor;
     glyph.contentMode = UIViewContentModeCenter;
     glyph.isAccessibilityElement = NO;
@@ -643,14 +648,39 @@ static void checkDetails(void) {
     self.layer.compositingFilter = self.adds ? @"plusL" : nil;
 }
 
+// The Music app's spatial-audio mark: a dot with three arcs radiating off it, drawn here
+// because no public SF symbol carries it.
+static UIImage *SGSpatialGlyph(CGFloat pointSize) {
+    UIFont *font = [UIFont systemFontOfSize:pointSize];
+    CGFloat side = ceil(font.lineHeight * 1.15);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef c = context.CGContext;
+        CGPoint origin = CGPointMake(side * 0.22, side * 0.80);
+        CGFloat dot = side * 0.18;
+        [[UIColor.blackColor colorWithAlphaComponent:1] setFill];
+        CGContextFillEllipseInRect(c, CGRectMake(origin.x - dot / 2, origin.y - dot / 2, dot, dot));
+        CGFloat widths[3] = { side * 0.055, side * 0.075, side * 0.095 };
+        for (int i = 0; i < 3; i++) {
+            CGFloat radius = side * (0.28 + 0.24 * i);
+            CGContextSetStrokeColorWithColor(c, UIColor.blackColor.CGColor);
+            CGContextSetLineWidth(c, widths[i]);
+            CGContextSetLineCap(c, kCGLineCapRound);
+            CGContextAddArc(c, origin.x, origin.y, radius, -M_PI / 2.2, -M_PI / 9, 0);
+            CGContextStrokePath(c);
+        }
+    }];
+}
+
 // The redesign's before every tier, the native look's before the lossless and Atmos ones.
-// Atmos wears Apple's spatial-audio glyph where the OS has it (iOS 16.4), the waveform where not.
+// Atmos wears Apple's spatial-audio glyph where the OS has it (iOS 16.4), the drawn mark where not.
 - (UIImage *)glyphIn:(UIFont *)font {
     if (!_status && (_tier == SGAudioTierNone || (!_redesigned && !SGAudioTierIsLossless(_tier)
         && _tier != SGAudioTierDolbyAtmos))) return nil;
     NSString *symbol = _status == SGAudioQualityTransitionStatusMixing ? @"infinity"
         : _tier == SGAudioTierDolbyAtmos ? @"spatial.audio" : @"waveform";
     UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
+    if (!image && _tier == SGAudioTierDolbyAtmos) return SGSpatialGlyph(font.pointSize);
     return image ?: [UIImage systemImageNamed:@"waveform" withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
 }
 
@@ -859,6 +889,9 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
     if (redesigned && sg_registerChip) sg_registerChip(unit, badge);
 
     BOOL wasShown = badge.alpha > 0;
+#ifdef SG_EXTERNAL_DEBUG
+    SGLog(@"audio quality: place tier=%ld room-ready=%d", (long)tier, (int)(tier != SGAudioTierNone));
+#endif
     // The redesign's iPad player keeps this time row when it turns (PlayerLyrics.x's control column or the single
     // one), so there its times and their room decide; the native look and a phone's landscape screens hide it.
     BOOL rowTurns = redesigned && unit.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad;
@@ -894,7 +927,12 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
             retitle();
         }
         CGSize size = badge.bounds.size;
-        shown = size.width <= room;
+        // the external source's name ("Dolby Atmos") is longer than Spotify's Korean tiers:
+        // while it plays, the badge shows regardless of the times' gap
+        shown = sg_externalTier != SGAudioTierNone || size.width <= room;
+#ifdef SG_EXTERNAL_DEBUG
+        SGLog(@"audio quality: shown=%d width=%.0f room=%.0f", (int)shown, size.width, room);
+#endif
         CGPoint origin;
         UILabel *takeLabel = redesigned ? (UILabel *)SGFindIdentifier(unit, @"now-playing-time-take-label-internal", &kTakeLabelKey) : nil;
         if ([takeLabel isKindOfClass:UILabel.class] && [takeLabel isDescendantOfView:take]) {
