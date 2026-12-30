@@ -27,6 +27,7 @@
 #import "Redesigned/Kit/SGRModeRail.h"
 #import "Redesigned/Kit/SGRPress.h"
 #import "Redesigned/Kit/SGRRefinements.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/AudioQuality.h"
@@ -66,7 +67,8 @@ static BOOL controlsActive(void) {
 }
 static NSHashTable<UIView *> *sg_deferredLayouts;
 static BOOL deferLayout(UIView *view) {
-    if (controlsActive()) return NO;
+    // The first foreground layout can precede didBecomeActive. Only defer after resignation or in background.
+    if (!sg_controlsInactive && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) return NO;
     if (!sg_deferredLayouts) sg_deferredLayouts = [NSHashTable weakObjectsHashTable];
     [sg_deferredLayouts addObject:view];
     return YES;
@@ -106,6 +108,29 @@ void SGRPlayerPlaceGlyph(UIView *view, UIView *host, CGFloat dy) {
     placeGlyph(view, host, dy, NO);
 }
 
+static const CGFloat kModePlayDiameter = 64;
+
+// The unit can lay out while the content still has zero bounds. Center the plate by the same mask as its glyph.
+static void placeTransportGlyph(UIView *glyph, UIView *content, SGRModeSurface role) {
+    placeGlyph(glyph, content, 0, role == SGRModePlay);
+    if (!SGCurrentVisualMode()) return;
+    static char plateKey;
+    UIView *plate = objc_getAssociatedObject(glyph, &plateKey);
+    if (!plate) {
+        CGFloat diameter = role == SGRModePlay ? kModePlayDiameter : 48;
+        plate = [[UIView alloc] initWithFrame:CGRectMake(0, 0, diameter, diameter)];
+        plate.userInteractionEnabled = NO;
+        plate.autoresizingMask = glyph.autoresizingMask;
+        SGRModeControl(plate, role, diameter);
+        objc_setAssociatedObject(glyph, &plateKey, plate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (plate.superview != content) {
+        if (role == SGRModePlay) [content insertSubview:plate atIndex:0];
+        else [content insertSubview:plate belowSubview:glyph];
+    }
+    plate.center = glyph.center;
+}
+
 #pragma mark - previous and next
 
 static void skipGlyph(UIView *host, NSString *identifier, const void *findKey, NSString *symbol, SGRPressOptions nudge) {
@@ -121,9 +146,7 @@ static void skipGlyph(UIView *host, NSString *identifier, const void *findKey, N
     SGForEachView(content, ^(UIView *view) {
         if (view != glyph && [view isKindOfClass:icon]) SGRVanish(view);
     });
-    SGRPlayerPlaceGlyph(glyph, content, 0);
-    // The touches are the button's; the platter goes in with the glyph, under it.
-    SGRModeControl(content, SGRModeSkip, 48);
+    placeTransportGlyph(glyph, content, SGRModeSkip);
     SGRPressGlyph(button, glyph, content, kSkipPlatter, SGRPressScale | nudge);
 }
 
@@ -409,9 +432,8 @@ void SGRPlayerPlayGlyphIn(UIView *host) {
     // Inside the button, over the disc it replaces, so it follows the button's own press.
     CGFloat points = SGCurrentVisualMode() ? round(kPlayGlyphSize * 0.68) : kPlayGlyphSize;
     SGRGlyphView *glyph = SGRPlayerGlyphFor(play, &kGlyphKey, symbolFor(SGRPlayerTransportPaused()), points);
-    placeGlyph(glyph, button, 0, YES);
-    SGRModeControl(button, SGRModePlay, 64);
-    SGRPressGlyph(play, glyph, button, SGCurrentVisualMode() ? 64 : kPlayPlatter, SGRPressScale);
+    placeTransportGlyph(glyph, button, SGRModePlay);
+    SGRPressGlyph(play, glyph, button, SGCurrentVisualMode() ? kModePlayDiameter : kPlayPlatter, SGRPressScale);
     sg_playView = play;
     sg_playButton = button;
     sg_playGlyph = glyph;
@@ -888,8 +910,8 @@ static CGFloat sg_scrubMiddle;
 typedef NS_ENUM(NSUInteger, SGRModelUpdate) { SGRNativeValue, SGRApplyingModel, SGRRestingModel };
 
 // NowPlaying_ECMKit.ProgressBar.Slider.model is an inline Swift Model?, not an Objective-C object.
-// 9.2.0's field descriptor and loads at 0x10838f0dc agree on this layout; nil has no segments storage. 9.2.6's
-// descriptors for Model and Slider (0x10c513160, 0x10c51322c) list the same fields in the same order.
+// 9.2.0's field descriptor and loads at 0x10838f0dc agree on this layout; nil has no segments storage.
+// Model and Slider descriptors match in 9.2.6 (0x10c513160, 0x10c51322c) and 9.2.10 (0x10c8f46b4, 0x10c8f4780).
 typedef struct {
     uint8_t disallowSeeking;
     double position, duration;
@@ -1074,7 +1096,8 @@ static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
     NSString *version = [app objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     NSString *build = [app objectForInfoDictionaryKey:@"CFBundleVersion"];
     NSDictionary *verified = @{@"9.1.90": @"919002269", @"9.2.0": @"920002054",
-                               @"9.2.2": @"920202587", @"9.2.4": @"920402656", @"9.2.6": @"920602785"};
+                               @"9.2.2": @"920202587", @"9.2.4": @"920402656", @"9.2.6": @"920602785",
+                               @"9.2.10": @"921003040"};
     if (!version || ![verified[version] isEqual:build]) return;
     Class cls = SGClassOnce(NSClassFromString(@"_TtCO17NowPlaying_ECMKit11ProgressBar6Slider"));
     if (![slider isKindOfClass:cls]) return;
@@ -1090,6 +1113,7 @@ static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
     SGAddPlayerStateObserver(rail);
     rail.inputGeneration = atomic_load(&sg_seekGeneration);
     rail.appBackground = !controlsActive();
+    rail.enteringForeground = rail.appBackground;
     for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification,
                               UIApplicationWillEnterForegroundNotification,
                               UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, SGRPlayerVisibilityDidChangeNotification, SGRSeekGenerationChanged])
@@ -1827,8 +1851,9 @@ static BOOL miniBarSlider(UIView *slider) {
         }
     }
     %orig;
-    SGRProgressRailChanged(slider, slider.isTracking || slider == sg_scrubSlider);
     SGRBarRail *rest = objc_getAssociatedObject(slider, &kBarKey);
+    if (!rest) SGRNowPlayingBarSliderLaidOut(slider);
+    SGRProgressRailChanged(slider, slider.isTracking || slider == sg_scrubSlider);
     if (rest && !rest.hidden) placeRestingRail(slider, rest);
     // At rest neither track color nor a disabled band depends on the value
     // or bounds. UIKit and the tracker still get every layout, including resizes.
@@ -1900,10 +1925,10 @@ static BOOL sliderBranchVisibleInHost(UIView *view, UIView *host) {
     return [view isDescendantOfView:host];
 }
 
-static void durationLaidOut(UIViewController *unit) {
-    UIView *host = unit.viewIfLoaded;
-    if (!host || deferLayout(host)) return;
+static void durationLaidOut(UIView *host) {
+    if (!host) return;
     if (!objc_getAssociatedObject(host, &kDurationHostKey)) objc_setAssociatedObject(host, &kDurationHostKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (deferLayout(host)) return;
     // The bar's element, its times at its edges, inset to the player's margin.
     UIView *bar = ownedSliderIn(host, kSliderID, &kSliderKey);
     BOOL barBranchVisible = sliderBranchVisibleInHost(bar, host);
@@ -1966,7 +1991,7 @@ static void durationLaidOut(UIViewController *unit) {
 %hook _TtC20NowPlaying_ModesImpl19DurationElementUnit
 - (void)viewDidLayoutSubviews {
     %orig;
-    durationLaidOut((UIViewController *)self);
+    durationLaidOut(((UIViewController *)self).viewIfLoaded);
 }
 %end
 
@@ -2067,7 +2092,7 @@ static Class sg_episodeSlider, sg_episodeAudio;
 %hook SGRDJControlsDurationUnit
 - (void)viewDidLayoutSubviews {
     %orig;
-    durationLaidOut((UIViewController *)self);
+    durationLaidOut(((UIViewController *)self).viewIfLoaded);
 }
 %end
 %end
@@ -2096,8 +2121,12 @@ static Class sg_episodeSlider, sg_episodeAudio;
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             sg_controlsInactive = ![note.name isEqual:UIApplicationDidBecomeActiveNotification];
             if (sg_controlsInactive) return;
-            for (UIView *view in sg_deferredLayouts) [view setNeedsLayout];
+            NSArray<UIView *> *deferred = sg_deferredLayouts.allObjects;
             sg_deferredLayouts = nil;
+            for (UIView *view in deferred) {
+                if (objc_getAssociatedObject(view, &kDurationHostKey)) durationLaidOut(view);
+                [view setNeedsLayout];
+            }
             SPTPlayerState *state = SGPlayerState();
             [sg_controlsWatcher playerStateDidReport:state];
             [sg_controlsWatcher playerStateDidChange:state];

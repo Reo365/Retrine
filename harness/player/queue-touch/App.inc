@@ -97,6 +97,7 @@
 
     TouchPlayer *service = [TouchPlayer new];
     player = service;
+    player.readOnlyQueue = [NSProcessInfo.processInfo.arguments containsObject:@"-readOnlyQueue"];
     player.currentQueue = [QueueSnapshot new];
     NSMutableArray *next = [NSMutableArray array];
     NSUInteger count = [NSProcessInfo.processInfo.arguments containsObject:@"-shortQueue"] ? 1 : 50;

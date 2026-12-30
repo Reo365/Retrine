@@ -1,5 +1,6 @@
 #import "SGRHeaderClip.h"
 #import "SGRAnimatedCovers.h"
+#import "SGRRestyle.h"
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 
@@ -16,6 +17,8 @@ static char kSubscribers;
     SGRHeaderSubscribers *_subscribers;
     dispatch_block_t _refresh;
     BOOL _visible;
+    NSHashTable<UIView *> *_overlays;
+    BOOL _covered;
 }
 - (instancetype)initWithRefresh:(dispatch_block_t)refresh {
     if ((self = [super init])) _refresh = [refresh copy];
@@ -48,6 +51,42 @@ static char kSubscribers;
     return _visible = inViewport;
 }
 - (void)refresh { _refresh(); }
+- (void)controllersChanged {
+    if (_covered || _owner.presentedViewController) [self refresh];
+}
+- (UIViewController *)presentationOver:(UIView *)view inRect:(CGRect)rect {
+    if (!_overlays) {
+        _overlays = [NSHashTable weakObjectsHashTable];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(controllersChanged)
+            name:SGRControllersDidMoveNotification object:nil];
+    }
+    UIViewController *cover = nil;
+    NSMutableArray *stale = _overlays.count ? _overlays.allObjects.mutableCopy : nil;
+    for (UIViewController *vc = _owner.presentedViewController; vc; vc = vc.presentedViewController) {
+        UIView *overlay = vc.viewIfLoaded;
+        if (!overlay || vc.isBeingDismissed) continue;
+        if ([_overlays containsObject:overlay]) [stale removeObjectIdenticalTo:overlay];
+        else {
+            [_overlays addObject:overlay];
+            SGRObserveVisibilityForKey(overlay, &_overlays, _refresh);
+        }
+        CGRect presented = SGRVisibleRectInWindow(overlay);
+        if (CGRectIsEmpty(presented) || [view isDescendantOfView:overlay]) continue;
+        // A sheet dims the whole page and on Catalyst may have its own window.
+        BOOL sheet = vc.modalPresentationStyle == UIModalPresentationPageSheet ||
+            vc.modalPresentationStyle == UIModalPresentationFormSheet || vc.sheetPresentationController != nil;
+        if (sheet || CGRectIntersectsRect(rect, [overlay.window convertRect:presented toWindow:view.window])) cover = vc;
+    }
+    for (UIView *overlay in stale) {
+        SGRObserveVisibilityForKey(overlay, &_overlays, nil);
+        [_overlays removeObject:overlay];
+    }
+    _covered = cover != nil;
+    return cover;
+}
+- (void)dealloc {
+    for (UIView *overlay in _overlays) SGRObserveVisibilityForKey(overlay, &_overlays, nil);
+}
 @end
 
 NSNotificationName const SGRControllersDidMoveNotification = @"SGRControllersDidMove";
@@ -82,7 +121,7 @@ void SGRHeaderPageDidAppear(UIViewController *owner, BOOL appeared) {
     });
 }
 
-static char kReplica, kFrame;
+static char kReplica, kFrame, kStatus;
 
 @implementation SGRHeaderClip {
     void (^_appearance)(BOOL, BOOL);
@@ -98,6 +137,7 @@ static char kReplica, kFrame;
     BOOL _visible;
     BOOL _active;
     BOOL _mayPlay;
+    BOOL _failed;
     BOOL _restoreFailed;
     BOOL _recoveredRestore;
 }
@@ -178,6 +218,8 @@ static CGSize videoDisplaySize(AVPlayerItem *item) {
 - (void)discardGraph {
     ++_generation;
     [_player removeObserver:self forKeyPath:@"currentItem" context:&kReplica];
+    [_looper removeObserver:self forKeyPath:@"status" context:&kStatus];
+    [_replica removeObserver:self forKeyPath:@"status" context:&kStatus];
     [_video removeObserver:self forKeyPath:@"readyForDisplay" context:&kFrame];
     [_player pause];
     [_looper disableLooping];
@@ -244,7 +286,7 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
         if (raw) { still = displayImage(raw, _replica); CGImageRelease(raw); }
     }
     if (pixel) CVPixelBufferRelease(pixel);
-    if (still && _alignTop && (_videoSize.width <= 0 || _videoSize.height <= 0)) {
+    if (still && (_videoSize.width <= 0 || _videoSize.height <= 0)) {
         _videoSize = CGSizeMake(CGImageGetWidth(still), CGImageGetHeight(still));
     }
     _layer.contents = (__bridge id)still;
@@ -273,10 +315,9 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     BOOL entrance = !_layer.contents;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (_alignTop) {
-        [self refreshVideoSize];
-        [self layoutMedia];
-    }
+    CGSize previous = _videoSize;
+    [self refreshVideoSize];
+    [self layoutMedia];
     _video.opacity = _layer.opacity = 1;
     // Leave the saved image *under* the video. The compositor can take
     // another transaction to install the AV surface after readiness; never
@@ -284,7 +325,7 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     _savedTime = kCMTimeInvalid;
     _restoreFailed = NO;
     _recoveredRestore = NO;
-    if (entrance) _appearance(YES, YES);
+    if (entrance || !CGSizeEqualToSize(previous, _videoSize)) _appearance(YES, entrance);
     [CATransaction commit];
     [self syncPlayback];
 }
@@ -297,7 +338,17 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     _player.preventsDisplaySleepDuringVideoPlayback = NO;
     _player.automaticallyWaitsToMinimizeStalling = NO;
     _looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:[AVPlayerItem playerItemWithURL:_file]];
+    [_looper addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial context:&kStatus];
     [_player addObserver:self forKeyPath:@"currentItem" options:NSKeyValueObservingOptionInitial context:&kReplica];
+}
+
+- (void)failGraph {
+    _failed = YES;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_layer.contents && _video.opacity == 1) [self freeze];
+    [self discardGraph];
+    [CATransaction commit];
 }
 
 // A restored layer is *new and first attached after exact seek completion*.
@@ -305,7 +356,7 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
 - (void)attachVideo {
     _video = [AVPlayerLayer playerLayerWithPlayer:_player];
     _video.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    if (_alignTop) [self refreshVideoSize];
+    [self refreshVideoSize];
     [self layoutMedia];
     _video.opacity = 0;
     [_layer addSublayer:_video];
@@ -315,11 +366,13 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
 - (void)replicaChanged {
     AVPlayerItem *item = _player.currentItem;
     if (item == _replica) return;
+    [_replica removeObserver:self forKeyPath:@"status" context:&kStatus];
     [_replica removeOutput:_output];
     ++_generation;
     _replica = item;
     _output = nil;
     if (!item) return;
+    [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial context:&kStatus];
     _output = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
         (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)
     }];
@@ -359,6 +412,9 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
         SGRHeaderClip *clip = weakSelf;
         id source = weakSource;
         if (!clip || !source) return;
+        if (context == &kStatus &&
+            ((source == clip->_looper && clip->_looper.status == AVPlayerLooperStatusFailed) ||
+             (source == clip->_replica && clip->_replica.status == AVPlayerItemStatusFailed))) [clip failGraph];
         if (context == &kReplica && source == clip->_player) [clip replicaChanged];
         if (context == &kFrame && source == clip->_video) [clip revealWhenReady];
     });
@@ -387,7 +443,7 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     }
     // A hold needs a static frame, not a running clock. A saved frame
     // already provides it; otherwise prepare the first frame paused.
-    if (!_player && active && (_mayPlay || !_layer.contents)) [self startGraph];
+    if (!_failed && !_player && active && (_mayPlay || !_layer.contents)) [self startGraph];
     [self revealWhenReady];
     [self syncPlayback];
 }

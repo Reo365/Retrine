@@ -120,6 +120,7 @@ compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVE
     "$OUT"/gen/*.m "$SRC/Shared/Navigation/TabIcons.m" "$OUT/gen/fields.o" -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator" -L"$SDK/usr/lib/swift" \
     "$SRC"/Redesigned/Player/PlayerCoverCD.m "$SRC"/Redesigned/Player/PlayerLyricFit.m "$SRC"/Redesigned/Player/PlayerProgress.m "$SRC"/Shared/Lyrics/SGLyricsClockHold.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m "$SRC"/Core/SGBackdropLuma.m "$SRC"/Core/SGLocalize.m \
+    "$SRC/Shared/ImageFraming/SGImageFraming.m" \
     "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" "$SRC/Redesigned/Kit/SGRModeThumb.m" \
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGFileHash.m "$SRC"/Core/SGOptionalWork.m \
     "$SRC"/Shared/Gestures/GestureHold.m \
@@ -155,6 +156,7 @@ compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVE
     "$SRC"/Shared/Lyrics/LyricsLanguage.m "$SRC"/Shared/Lyrics/LyricsSettings.m "$SRC"/Redesigned/Lyrics/SongLanguage.m "$SRC"/Redesigned/Lyrics/LyricsTools.m \
     "$SRC"/Shared/LyricsTranslation/LyricsTranslation.m "$SRC"/Shared/LyricsTranslation/SavedTranslations.m "$SRC"/Shared/LyricsTranslation/TranslatedTitles.m "$SRC"/Shared/LyricsTranslation/AIServices.m "$SRC"/Shared/LyricsTranslation/TranslationPrompt.m "$SRC"/Shared/LyricsTranslation/OpenAITranslate.m "$SRC"/Shared/LyricsTranslation/BingTranslate.m "$SRC"/Shared/LyricsTranslation/ClaudeTranslate.m "$SRC"/Shared/LyricsTranslation/DeepL.m "$SRC"/Shared/LyricsTranslation/GoogleTranslate.m \
     "$SRC"/Core/TranslationStore/SGTranslationFiles.m "$SRC"/Core/TranslationStore/SGTranslationTransfer.m \
+    "$SRC"/Core/TranslationStore/SGTranslationStage.m "$SRC"/Core/TranslationStore/SGTranslationZIP.m \
     "$SRC"/Redesigned/Lyrics/AutoTranslatorName.m "$SRC"/Shared/LyricsTranslation/CredentialSettings.m "$SRC"/Shared/LyricsSources/SGTTML.m \
     -framework OSLog -framework UIKit -framework IOKit -framework QuartzCore -framework Metal -framework CoreGraphics -framework CoreImage -framework Foundation -framework NaturalLanguage -framework Symbols -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Accelerate -framework PhotosUI -framework Security -framework MediaPlayer -framework Network -framework CoreText \
     "$SRC/Core/SGFolderLimit.m" "$SRC/Shared/AnimatedArtwork/SGCatalogStore.m" \
@@ -167,8 +169,8 @@ cat > "$OUT/PlayerHarness.app/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>PlayerHarness</string>
 <key>CFBundleIdentifier</key><string>com.vojta.playerharness</string>
 <key>CFBundleName</key><string>PlayerHarness</string>
-<key>CFBundleVersion</key><string>920002054</string>
-<key>CFBundleShortVersionString</key><string>9.2.0</string>
+<key>CFBundleVersion</key><string>921003040</string>
+<key>CFBundleShortVersionString</key><string>9.2.10</string>
 <key>UIUserInterfaceStyle</key><string>Dark</string>
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

@@ -69,15 +69,89 @@ static void checkTruncatedBadge(UICollectionViewCell *cell, UIView *row, UILabel
 }
 
 #import "detail-style-check.h"
+static void checkCenteredActions(void) {
+    static const struct { CGFloat width, roomy[4], usual[4]; } rows[] = {
+        {430, {59, 123, 184, 323}, {75, 135, 160, 307}},
+        {390, {39, 103, 184, 303}, {55, 115, 160, 287}},
+        {320, {20, 84, 152, 252}, {20, 80, 160, 252}},
+    };
+    for (int i = 0; i < 3; i++) {
+        SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:CGRectMake(0, 0, rows[i].width, 300)];
+        info.traitOverrides.displayScale = 3;
+        const CGFloat *usual = rows[i].usual, *roomy = rows[i].roomy;
+        checkThreeActions(info, usual[0], usual[1], usual[2], usual[3]);
+        info.roomyThreeActions = YES;
+        checkThreeActions(info, roomy[0], roomy[1], roomy[2], roomy[3]);
+        // On its side the album's row starts at the column's edge, 12pt apart as before.
+        info.leading = YES;
+        if (rows[i].width == 390) checkThreeActions(info, 0, 60, 160, 232);
+        info.leading = NO;
+        checkThreeActions(info, roomy[0], roomy[1], roomy[2], roomy[3]);
+    }
+}
+
+static void checkCompactNote(SGRAlbumNoteView *note) {
+    UILabel *shown = (UILabel *)note.subviews.firstObject;
+    NSString *(^text)(void) = ^NSString *{ return shown.attributedText.string; };
+    NSString *line = @"An album of long songs, recorded over two winters in a house by the sea with friends. ";
+    NSString *summary = [[line stringByAppendingString:line] stringByAppendingString:line];
+    CGFloat fontLine = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline
+                           compatibleWithTraitCollection:note.traitCollection].lineHeight;
+    void (^place)(void) = ^{
+        note.frame = CGRectMake(0, 0, 390, [note heightForWidth:390]);
+        [note layoutIfNeeded];
+    };
+    note.notes = @{@"short":summary, @"standard":@"Full note"};
+    place();
+    CGFloat whole = note.bounds.size.height;
+    HARNESS_CHECK([text() hasPrefix:summary] && CGRectGetMinY(shown.frame) == 12);
+
+    note.compactUnderPlay = YES;
+    place();
+    HARNESS_CHECK([text() containsString:@"…"] && [text() hasSuffix:@"More"] && [text() hasPrefix:@"An album of long songs"]);
+    HARNESS_CHECK(CGRectGetMinX(shown.frame) == 20 && CGRectGetMinY(shown.frame) == 4 && CGRectGetMaxY(shown.frame) == note.bounds.size.height - 12);
+    HARNESS_CHECK(shown.bounds.size.height >= 2 * fontLine && shown.bounds.size.height < 3 * fontLine && note.bounds.size.height < whole);
+    HARNESS_CHECK([shown sizeThatFits:CGSizeMake(350, CGFLOAT_MAX)].height <= shown.bounds.size.height);
+    HARNESS_CHECK([note.accessibilityLabel isEqual:summary] && (note.accessibilityTraits & UIAccessibilityTraitButton));
+    checkEditorial(shown);
+    NSUInteger wide = text().length;
+    note.frame = CGRectMake(0, 0, 320, [note heightForWidth:320]);
+    [note layoutIfNeeded];
+    HARNESS_CHECK(text().length < wide && [text() hasSuffix:@"More"] && shown.bounds.size.height < 3 * fontLine);
+
+    // Cut with no fuller note, the summary itself is what a tap opens.
+    note.notes = @{@"short":summary};
+    place();
+    HARNESS_CHECK([text() containsString:@"…"] && [text() hasSuffix:@"More"] && note.userInteractionEnabled);
+    note.notes = @{@"short":@"A short note."};
+    place();
+    HARNESS_CHECK([text() isEqual:@"A short note."] && !note.userInteractionEnabled);
+
+    note.notes = @{@"short":summary, @"standard":@"Full note"};
+    note.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityMedium;
+    [note updateTraitsIfNeeded];
+    place();
+    HARNESS_CHECK([text() hasPrefix:summary] && ![text() containsString:@"…"]);
+    note.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
+    [note updateTraitsIfNeeded];
+    place();
+    HARNESS_CHECK([text() containsString:@"…"]);
+    note.compactUnderPlay = NO;
+    place();
+    HARNESS_CHECK([text() hasPrefix:summary] && note.bounds.size.height == whole);
+}
+
 static void checkDetailStyle(UIWindow *window) {
     SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:CGRectMake(0, 0, 390, 300)];
     info.traitOverrides.displayScale = 3;
     checkActions(info);
+    checkCenteredActions();
     SGRAlbumNoteView *note = [SGRAlbumNoteView new];
     note.traitOverrides.displayScale = 3;
     note.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
     [window addSubview:note];
     [note updateTraitsIfNeeded];
+    checkCompactNote(note);
     note.notes = @{@"short":@"An editorial paragraph.\nA second line.", @"standard":@"Full note"};
     checkEditorial(note.subviews.firstObject);
     HARNESS_CHECK(note.userInteractionEnabled && note.accessibilityHint.length && (note.accessibilityTraits & UIAccessibilityTraitButton));
@@ -133,6 +207,15 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     barsToggle(YES);
     HARNESS_CHECK(centered() && onTitle(barsIn(row)));
     barsToggle(NO);
+    void (^neutral)(BOOL) = ^(BOOL on) {
+        SGSetEnabled(SGRKeyAlbumNeutralPlayingTrack, on);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRAlbumNeutralPlayingTrackDidChangeNotification object:nil];
+        settle();
+    };
+    neutral(YES);
+    HARNESS_CHECK(centered() && !barsIn(row) && indicator.alpha < .01 && hairlineIn(row).hidden);
+    neutral(NO);
+    HARNESS_CHECK(centered() && onTitle(indicator) && indicator.alpha == 1 && !hairlineIn(row).hidden);
     CGRect slot = CGRectMake(0, 0, 14, 14);
     UIView *age = box(badges, _TtCCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesViewP33_9D5FF3EB21C9757CC8B47C2445B48C7B17NineteenPlusBadge.class, slot, nil);
     label(age, age.bounds, @"19", 9, UIColor.whiteColor, nil);
@@ -155,16 +238,20 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
         CGRect button = [menu convertRect:menu.bounds toView:row];
         CGRect song = [title convertRect:title.bounds toView:row];
         BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-        CGFloat gap = rtl ? CGRectGetMinX(box) - CGRectGetMaxX(button) : CGRectGetMinX(button) - CGRectGetMaxX(box);
+        CGFloat pitch = CGRectGetMidX(box) - CGRectGetMidX(button);
         HARNESS_CHECK(CGRectContainsRect(row.bounds, box) && CGRectContainsRect(row.bounds, button));
-        HARNESS_CHECK(menu.userInteractionEnabled && !CGRectIsEmpty(box) && fabs(gap - 4) < 1);
-        HARNESS_CHECK(fabs(CGRectGetMidY(box) - CGRectGetMidY(row.bounds)) < 1 && !CGRectIntersectsRect(song, box));
+        HARNESS_CHECK(menu.userInteractionEnabled && !CGRectIsEmpty(box) && fabs(pitch - (rtl ? 40 : -40)) < 1);
+        HARNESS_CHECK(fabs(CGRectGetMidY(box) - CGRectGetMidY(button)) < 1 && !CGRectIntersectsRect(song, box));
     };
     [badges addArrangedSubview:download];
     HARNESS_CHECK(settle().image && centered());
     download.image = [UIImage systemImageNamed:@"arrow.down.circle"];
     HARNESS_CHECK(settle().image && wrapper.alpha == 0 && sub.alpha == 1 && download.alpha == 1 && e.alpha == 0 && centered() && onTitle(indicator));
     trailing(download);
+    menuSlot.frame = CGRectOffset(nativeMenu, 0, 3);
+    HARNESS_CHECK(layout().image);
+    trailing(download);
+    menuSlot.frame = nativeMenu;
     download.alpha = 0;
     HARNESS_CHECK(settle().image && centered() && CGAffineTransformIsIdentity(download.transform));
     download.alpha = .7;
@@ -392,7 +479,7 @@ static void checkTrackDensity(UIWindow *window) {
         UICollectionViewCell *solo = [list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:2 inSection:0]];
         UIView *download = byIdentifier(solo, @"Components.UI.DownloadIcon");
         CGRect icon = [download convertRect:download.bounds toView:solo];
-        HARNESS_CHECK(fabs(CGRectGetMidY(icon) - 26) < 1 && fabs(CGRectGetMaxX(icon) - 322) < 1);
+        HARNESS_CHECK(fabs(CGRectGetMidY(icon) - 26) < 1 && fabs(CGRectGetMidX(icon) - 310) < 1);
         HARNESS_CHECK(artist.alpha == 0 && cell.contentView.bounds.size.height == 64);
         UIView *menu = byIdentifier(row, @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW");
         UIImageView *(^mountedBadge)(void) = ^UIImageView *{
@@ -427,7 +514,7 @@ static void checkTrackDensity(UIWindow *window) {
         UIView *explicitIcon = byIdentifier(row, @"Components.UI.ExplicitIcon");
         HARNESS_CHECK(explicitIcon);
         explicitIcon.tintColor = UIColor.magentaColor;
-        title.text = @"I might say something stupid featuring the 1975 & jon hopkins (extended live recording with additional guest vocals)";
+        title.text = @"Like That (feat. InternationalSuperstars and additional guest vocals)";
         [cell setNeedsLayout];
         [cell layoutIfNeeded];
         CGFloat wrappedHeight = [cell preferredLayoutAttributesFittingAttributes:attrs].size.height;
@@ -443,7 +530,9 @@ static void checkTrackDensity(UIWindow *window) {
             CGRect mark = [badge convertRect:badge.bounds toView:cell];
             HARNESS_CHECK(explicitIcon.alpha == 0);
             HARNESS_CHECK(CGRectContainsRect(cell.bounds, mark));
-            HARNESS_CHECK(CGRectGetMinX(mark) == CGRectGetMaxX(text) + 4 && fabs(CGRectGetMidY(mark) - CGRectGetMinY(text) - 9) <= .5);
+            CGFloat first = [@"Like That (feat." sizeWithAttributes:@{NSFontAttributeName:title.font}].width;
+            HARNESS_CHECK(fabs(CGRectGetMinX(mark) - CGRectGetMinX(text) - first - 4) < 1 &&
+                          fabs(CGRectGetMidY(mark) - CGRectGetMinY(text) - 9) <= .5);
             HARNESS_CHECK(CGRectGetMaxY([row convertRect:hairlineIn(row).frame toView:cell]) == cell.bounds.size.height);
             HARNESS_CHECK(CGRectGetMinY([list layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:1 inSection:0]].frame) == cell.bounds.size.height);
             // On the way back up, UIKit asks a reused cell before its first layout.

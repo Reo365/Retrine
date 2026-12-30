@@ -52,7 +52,7 @@ static void stopScrollProvider(id self, SEL selector, id registry) { SGAdBlockCo
 static void installServices(void) {
     for (size_t i = 0; i < sizeof(serviceTargets) / sizeof(serviceTargets[0]); i++) {
         const SGServiceTarget *target = &serviceTargets[i];
-        if (!SGHidden(target->upsell ? SGKeyHideUpsells : SGKeyHideAds)) continue;
+        if (!SGEnabled(target->upsell ? SGKeyHideUpsells : SGKeyHideAds)) continue;
         Class cls = objc_getClass(target->className);
         SEL selector = sel_registerName(target->selector);
         BOOL scrollProvider = selector == @selector(registerScrollProviderIn:);
@@ -98,12 +98,12 @@ static void takeDown(UIView *view) {
     installServices();
     SEL selector = @selector(didMoveToSuperview);
     Class adView = objc_getClass("_TtC18AdsPlatform_ECMKit37AdsSponsoredPlaylistHeaderCentralView");
-    if (SGHidden(SGKeyHideAds) && [adView isSubclassOfClass:UIView.class] &&
+    if (SGEnabled(SGKeyHideAds) && [adView isSubclassOfClass:UIView.class] &&
         compatibleMethod(adView, selector, 2)) {
         %init(AdViews);
     }
     Class upsellView = objc_getClass("_TtC13Upsells_UIKit29SelfLoadingUpsellBannerUIView");
-    if (SGHidden(SGKeyHideUpsells) && [upsellView isSubclassOfClass:UIView.class] &&
+    if (SGEnabled(SGKeyHideUpsells) && [upsellView isSubclassOfClass:UIView.class] &&
         compatibleMethod(upsellView, selector, 2)) {
         %init(UpsellViews);
     }

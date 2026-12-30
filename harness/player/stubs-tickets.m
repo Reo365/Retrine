@@ -5,6 +5,13 @@
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import "../motion/no-recording-lookup.h"
 #import "../album-covers/automatic-stills.h"
+NSURL *SGMotionKnownCanvas(NSString *uri, NSDictionary *metadata) { return SGMotionCanvasIn(metadata); }
+NSNumber *SGAlbumCoverGeneration(NSString *uri) { return nil; }
+NSString *SGAlbumCoverUniqueAlbum(NSString *key) { return nil; }
+NSDictionary *SGAlbumCoverPeekRecord(NSString *uri) {
+    return SGAlbumCoverChoice(uri, nil) ?: ([uri isEqual:SGFixtureAlbum] && SGFixtureStill ? @{@"kind":@"photo"} : nil);
+}
+NSURL *SGAlbumCoverPinImport(NSString *uri) { return nil; }
 NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {
     return [uri isEqual:@"spotify:album:0000000000000000000099"] ? @{@"kind":@"edition", @"storefront":@"us", @"id":@"42"} : nil;
 }

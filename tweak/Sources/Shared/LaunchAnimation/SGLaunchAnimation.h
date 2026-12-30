@@ -33,7 +33,7 @@ NSString *SGLaunchAnimationStyleDetail(SGLaunchAnimationStyle style);
 NSString *SGLaunchAnimationStyleSymbol(SGLaunchAnimationStyle style);
 
 // Policy & presentation.
-BOOL SGLaunchAnimationShouldPlayForLaunch(SGLaunchAnimationStyle style, BOOL reduceMotion, BOOL stockMode);
+BOOL SGLaunchAnimationShouldPlayForLaunch(SGLaunchAnimationStyle style, BOOL reduceMotion);
 BOOL SGLaunchAnimationTriggerColdLaunchIfNeeded(UIWindow *window);
 
 // Presents an overlay on `window` and returns it, or nil if skipped (e.g. None or Reduce Motion on launch).
@@ -47,6 +47,9 @@ void SGLaunchAnimationDismissActive(void);
 
 // Last-played artwork thumbnail cache (Caches/RetrineLaunchArtwork.jpg, max 256x256 px).
 NSURL *SGLaunchArtworkCacheURL(void);
+void SGLaunchArtworkPrepareForStyle(SGLaunchAnimationStyle style);
+UIImage *SGLaunchArtworkMemoryImage(void);
+// Synchronous disk validation for explicit callers, never for presentation.
 UIImage *SGLaunchArtworkLoadCachedImage(void);
 void SGLaunchArtworkPersistImage(UIImage *image, NSString *identity, dispatch_block_t completion);
 void SGLaunchArtworkClearCache(void);

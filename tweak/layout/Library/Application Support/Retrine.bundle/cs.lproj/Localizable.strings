@@ -18,10 +18,12 @@
 "album.queue.unconfirmed" = "Spotify nepotvrdilo, že je album ve frontě. Než to zkusíš znovu, zkontroluj frontu.";
 
 "album.search" = "Název skladby nebo interpret";
+"album.search.downloaded" = "Staženo";
 "album.search.like" = "Přidat do Oblíbených skladeb";
 "album.search.menu_failed" = "Možnosti skladby se nepodařilo otevřít. Zkus ⋯ vedle skladby v albu.";
 "album.search.order" = "Pořadí skladeb";
 
+"album.search.saved" = "Uloženo v knihovně";
 "bulk.all_saved" = "Všechny skladby už mají v tomto jazyce uložený překlad.";
 
 "bulk.auth" = "Překladač odmítl přístup. Zkontroluj klíč API nebo účet.";
@@ -133,12 +135,20 @@
 "clover.performance.heat_note" = "Přeskakuje mírné a vážné teplotní zpomalení. Kritické přehřátí a režim nízké spotřeby efekty stále pozastaví.";
 "clover.performance.optimize" = "Optimalizovat shadery";
 "clover.performance.optimize_note" = "Zpřísňuje měřítko vykreslování a dříve reaguje na vysokou zátěž GPU, aby přehrávání zůstalo plynulé.";
+"framing.adjust" = "Upravit polohu a ořez…";
+"framing.failed" = "Ořez se nepodařilo uložit.";
+"framing.fit" = "Přizpůsobit";
+"framing.hint" = "Tažením obrázek posunete, dvěma prsty změníte přiblížení. Dvojím klepnutím obrázek přiblížíte nebo obnovíte původní zobrazení.";
+"framing.zoom" = "Přiblížení";
 "search.top_card.add" = "Přidat";
 "search.top_card.pause" = "Pozastavit";
 "search.top_card.play" = "Přehrát";
 "search.top_card.saved" = "Uloženo";
 "settings.album.logo_effect.subtitle" = "Použije efekt loga vybraný pro umělce.";
 "settings.album.logo_effect.title" = "Efekt loga na logách alb";
+"settings.album.neutral_playing_track.subtitle" = "Zvýrazní řádek hrající skladby bez barvy zvýraznění a ukazatele přehrávání";
+"settings.album.neutral_playing_track.title" = "Neutrální hrající skladba";
+"settings.album.search_badges" = "Ve vyhledávání označit stažené a uložené skladby";
 "settings.appearance.motion.footer" = "Omezení pohybu toto vše zastaví.";
 "settings.appearance.motion.low_power.info" = "Pohybují se stejně jako bez režimu nízké spotřeby. Animované obaly a pohyblivá pozadí zůstávají nehybná.";
 "settings.appearance.motion.low_power.keywords" = "Úspora baterie Nízká spotřeba Animace Stahování Dlouhé názvy";
@@ -156,9 +166,12 @@
 "settings.appearance.motion.titles.title" = "Ponechat posouvání dlouhých názvů";
 "settings.appearance.motion_controls.header" = "Pohyb";
 "settings.appicon.error.alert.message" = "iOS nedovolil Spotify změnit ikonu. Otevřete Spotify z plochy a zkuste to znovu.";
+"settings.artist.disc.reorder" = "Změnit pořadí";
 "settings.artist.logo_effect.liquid_glass" = "Tekuté sklo";
 "settings.artist.logo_effect.prism" = "Hranol";
 "settings.artist.logo_effect.titanium" = "Kartáčovaný titan";
+"settings.artist.releases.scope" = "Jen pro úplnou diskografii a sekci Objevuje se na. V náhledu na profilu interpreta zůstane datum vydání.";
+"settings.artist.releases.type_year" = "Typ • Rok";
 "settings.audioeffects.headphones.applyerror.retry" = "Zkuste to znovu nebo vyberte jiná sluchátka.";
 "settings.audioeffects.library.deleteerror.message" = "Zkuste to znovu nebo jej smažte v aplikaci Soubory ve složce Spotify.";
 "settings.audioeffects.library.error.pick_another" = "Vyberte jiný soubor.";
@@ -815,6 +828,7 @@
 "settings.lyricstools.menu.translation.remove.confirm.title" = "Odstranit tento překlad?";
 "settings.main.optimized.title" = "Optimalizovaný režim";
 "settings.main.optimized.detail" = "Omezí vizuální efekty, když se zařízení zahřívá nebo je zapnutý režim nízké spotřeby. Hudba i synchronizované texty pokračují beze změny.";
+"settings.mod.backup.too_large" = "Záloha překračuje limit pro import 5 MiB.";
 "settings.mod.share_diagnostics.alert.title" = "Sdílet diagnostiku";
 "settings.nowplayingbar.apple_tabbar.subtitle" = "Lištu vykresluje a zmenšuje iOS, nikoli Retrine";
 "settings.nowplayingbar.apple_tabbar.title" = "Lišta panelů Apple";
@@ -3048,6 +3062,9 @@
 "settings.main.lyrics.title" = "Texty";
 "settings.main.mod.title" = "Mod";
 "settings.main.outside.header" = "Mimo Spotify a zařízení";
+"update.ota.certificate" = "Instalační certifikát se nepodařilo stáhnout nebo ověřit. Zkontroluj připojení k internetu a zkus to znovu, nebo sdílej podepsanou IPA.";
+"update.ota.checking" = "Kontroluji připojení pro místní instalaci…";
+"update.ota.unreachable" = "Na tomto zařízení se nepodařilo navázat zabezpečené spojení s local.retrine.app. Zkus jinou síť nebo zkontroluj filtry DNS. Můžeš také sdílet podepsanou IPA.";
 "webremote.title" = "Webové ovládání";
 "settings.tabbar.preset.music_recognition" = "Rozpoznávání hudby";
 "recognition.now" = "Rozpoznat skladbu";
@@ -4897,7 +4914,6 @@ Copyright (c) GD Studio (README neuvádí rok)
 "settings.tabbar.item.hint_toggle" = "Zobrazí nebo skryje panel";
 "settings.tabbar.item.show_format.a11y" = "Zobrazit %@ na liště";
 "settings.tabbar.item.shown.a11y" = "Zobrazeno";
-"settings.tabbar.keyboard" = "Otevřít klávesnici v Hledat";
 "settings.tabbar.labels.icons_and_names" = "Ikony a názvy";
 "settings.tabbar.labels.icons_only" = "Jen ikony";
 "settings.tabbar.legacy.apart" = "Zvlášť je jen poslední viditelný panel. Ostatní zůstávají na hlavní liště; tvoje uložené pořadí se nemění.";
@@ -5736,12 +5752,9 @@ Copyright (c) GD Studio (README neuvádí rok)
 "sponsorblock.vote_unknown_note" = "Není známo, zda hlas dorazil.";
 
 "settings.mod.update.show_betas" = "Zobrazit beta verze";
-"update.ota.consent" = "Místní instalace vyžaduje důvěryhodný kořenový certifikát. Uložením profilu vytvoříte na tomto zařízení certifikát pro místní HTTPS. Úplná důvěra ovlivňuje celé zařízení. Pokračujte pouze tehdy, pokud této změně rozumíte. Chcete-li nastavení přeskočit, sdílejte místo toho podepsané IPA.";
-"update.ota.guide" = "Uložte do Souborů a profil tam otevřete. V Nastavení → Obecné → VPN a správa zařízení nainstalujte pouze „%@“. V Obecné → Informace → Nastavení důvěryhodnosti certifikátů zapněte pro tento název úplnou důvěru. Vraťte se sem a zkontrolujte důvěryhodnost. Až profil nebude potřeba, odeberte jej.";
 "update.ota.install" = "Ověřit důvěru a vyžádat instalaci";
 "update.ota.ready" = "IPA je podepsané. Vyžádejte si instalaci přes dočasný HTTPS server na tomto zařízení, nebo soubor sdílejte.";
 "update.ota.requested" = "Požadavek odeslán, nepotvrzen. Během přenosu nechte tuto obrazovku otevřenou. Instalaci zkontrolujte na ploše. Hotovo zastaví místní sdílení.";
-"update.ota.setup" = "Uložit profil důvěryhodnosti";
 "update.ota.share" = "Sdílet podepsané IPA";
 "update.ota.unavailable" = "Místní instalace není dostupná nebo požadavek vypršel. Před opakováním zkontrolujte plochu, nebo sdílejte podepsané IPA.";
 "updater.add" = "Přidat certifikát";

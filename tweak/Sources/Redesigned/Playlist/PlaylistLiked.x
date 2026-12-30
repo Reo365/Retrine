@@ -5,6 +5,8 @@
 #import "Redesigned/Kit/SGRDrawnCover.h"
 #import "Redesigned/Library/SGRLikedArtwork.h"
 #import "Shared/ContextMenu/SGMenuPageURI.h"
+#import "Shared/ArtistProfile/SGArtistProfileStore.h"
+#import "Shared/ImageFraming/SGImageFraming.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "Playlist.h"
 #import <substrate.h>
@@ -84,6 +86,7 @@ UIImage *SGRPlaylistDrawnCover(id model, UIView *layout) {
 #pragma mark - an artist's photo
 
 static NSCache<NSString *, UIImage *> *sPhotos;
+static NSHashTable<UIView *> *sArtistLayouts;
 static NSMutableSet<NSString *> *sPhotosAsked;
 static NSMutableDictionary<NSString *, NSDate *> *sPhotosFailed;
 static const NSTimeInterval kPhotoAge = 7 * 24 * 60 * 60;
@@ -119,9 +122,6 @@ static void trimPhotos(NSURL *folder) {
 }
 
 static NSString *artistIDOf(UIView *root) {
-    static char kIDKey;
-    NSString *known = objc_getAssociatedObject(root, &kIDKey);
-    if (known) return known;
     static NSString *const kMark = @":collection:artist:";
     for (UIResponder *r = root; r; r = r.nextResponder) {
         if (![r isKindOfClass:UIViewController.class]) continue;
@@ -130,7 +130,6 @@ static NSString *artistIDOf(UIView *root) {
         if (!link || mark.location == NSNotFound) continue;
         NSString *artist = [link substringFromIndex:NSMaxRange(mark)];
         if (!SGSpotifyValidURI([@"spotify:artist:" stringByAppendingString:artist], @"artist")) continue;
-        objc_setAssociatedObject(root, &kIDKey, artist, OBJC_ASSOCIATION_COPY_NONATOMIC);
         return artist;
     }
     return nil;
@@ -186,18 +185,45 @@ static void readPhoto(NSString *artist) {
     });
 }
 
+@interface SGRLikedPortrait : NSObject
+@property (nonatomic, weak) UIImage *source;
+@property (nonatomic) SGImageFraming framing;
+@property (nonatomic, strong) UIImage *image;
+@end
+@implementation SGRLikedPortrait
+@end
+
 UIImage *SGRPlaylistArtistPhoto(UIView *root, UIView *layout) {
-    waitForPicture(layout);
     NSString *artist = artistIDOf(root);
     if (!artist) return likedArtwork(layout);
+    if (!sArtistLayouts) sArtistLayouts = [NSHashTable weakObjectsHashTable];
+    [sArtistLayouts addObject:layout];
+    NSString *uri = [@"spotify:artist:" stringByAppendingString:artist];
+    UIImage *poster = [SGArtistProfile forArtist:uri].poster ?: [sPhotos objectForKey:artist];
+    if (poster) {
+        static char portraitKey;
+        SGRLikedPortrait *cached = objc_getAssociatedObject(layout, &portraitKey);
+        if (!SGImageFramingHas(SGImageFramingArtist, uri)) {
+            if (cached) objc_setAssociatedObject(layout, &portraitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return poster;
+        }
+        SGImageFraming f = SGImageFramingGet(SGImageFramingArtist, uri);
+        if (cached.source == poster && cached.framing.x == f.x && cached.framing.y == f.y && cached.framing.scale == f.scale)
+            return cached.image;
+        cached = [SGRLikedPortrait new];
+        cached.source = poster;
+        cached.framing = f;
+        cached.image = SGImageFramingRender(poster, f, CGSizeMake(640,640));
+        objc_setAssociatedObject(layout, &portraitKey, cached, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return cached.image;
+    }
+    waitForPicture(layout);
     if (!sPhotos) {
         sPhotos = [NSCache new];
         sPhotos.countLimit = 8;
         sPhotosAsked = [NSMutableSet set];
         sPhotosFailed = [NSMutableDictionary dictionary];
     }
-    UIImage *photo = [sPhotos objectForKey:artist];
-    if (photo) return photo;
     NSDate *failed = sPhotosFailed[artist];
     if (![sPhotosAsked containsObject:artist] && (!failed || -failed.timeIntervalSinceNow > kRetrySeconds)) readPhoto(artist);
     return failed ? likedArtwork(layout) : nil;
@@ -414,6 +440,10 @@ void SGRPlaylistArtistSettle(UIScrollView *list, UIView *root) {
         %init;
     }
     SGRequireClasses(@[@"SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation"]);
+    for (NSString *name in @[SGArtistProfileDidChange, SGAccountDidChange, SGImageFramingDidChange])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            for (UIView *layout in sArtistLayouts.allObjects) [layout setNeedsLayout];
+        }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRLikedStyleChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
         coverChanged();
         UIImage *before = [note.object isKindOfClass:NSNumber.class] ? SGRLikedSongsCover([note.object integerValue]) : note.object;

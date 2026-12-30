@@ -12,12 +12,13 @@
 #import "Shared/AppBackground/SGAppBackgroundStore.h"
 #import "Shared/AppBackground/SGBackgroundContrast.h"
 
-static char wellKey, washKey;
+static char wellKey, washKey, pageKey, leadingKey, highlightKey;
 static CGFloat wellSide(void) { return SGRGlassCircleSize - SGRGrid; }
 
 static NSInteger drawerRGB(UIColor *color) {
     CGFloat r, g, b;
-    [color getRed:&r green:&g blue:&b alpha:NULL];
+    if (![color getRed:&r green:&g blue:&b alpha:NULL] ||
+        r < 0 || g < 0 || b < 0 || r > 1 || g > 1 || b > 1) return -1;
     return (lround(r * 255) << 16) | (lround(g * 255) << 8) | lround(b * 255);
 }
 
@@ -99,23 +100,64 @@ static CGFloat washOpacity(SGRThemePalette *theme) {
 }
 @end
 
+static BOOL bandFill(CGColorRef fill, SGRThemePalette *theme) {
+    if (!fill || CGColorGetAlpha(fill) != 1) return NO;
+    NSInteger rgb = drawerRGB([UIColor colorWithCGColor:fill]);
+    if (rgb < 0) return NO;
+    if (theme && (rgb == drawerRGB(theme.canvas) || rgb == drawerRGB(theme.card))) return YES;
+    NSInteger red = rgb >> 16;
+    return red <= 32 && red == ((rgb >> 8) & 255) && red == (rgb & 255);
+}
+
+BOOL SGRDrawerActivityList(UIView *view) {
+    if (![view isKindOfClass:UICollectionView.class]) return NO;
+    BOOL insideCell = NO;
+    for (UIView *parent = view.superview; parent; parent = parent.superview) {
+        if ([parent isKindOfClass:UIScrollView.class])
+            return insideCell && SGClassNamed(parent.class, @"SideDrawerListCollectionView");
+        if ([parent isKindOfClass:UICollectionViewCell.class]) insideCell = YES;
+    }
+    return NO;
+}
+
+static BOOL clearBand(UIView *view, CGFloat width, SGRThemePalette *theme) {
+    if ([view isKindOfClass:SGRDrawerWash.class] || SGKeepsColor(view) || view.layer.cornerRadius > 0 || SGRIsGlassShape(view) ||
+        SGClassNamed(view.class, @"SGAppBackgroundView")) return NO;
+    BOOL scroll = [view isKindOfClass:UIScrollView.class];
+    if (scroll) {
+        if (!SGRDrawerActivityList(view)) return NO;
+        UIView *back = ((UICollectionView *)view).backgroundView;
+        // A reused collection can still have the canvas binding from its previous parent.
+        if (SGRThemeStyle) {
+            SGRThemeStyle(view, nil, nil);
+            if (back) SGRThemeStyle(back, nil, nil);
+        }
+        if (back) clearBand(back, view.bounds.size.width, theme);
+    }
+    if ((scroll || (width > 0 && view.bounds.size.width >= width - 2 * SGRSideMargin)) &&
+        bandFill(view.layer.backgroundColor, theme)) {
+        view.backgroundColor = UIColor.clearColor;
+        view.opaque = NO;
+    }
+    return !scroll;
+}
+
 // Leave the canvas to the page (or its wallpaper), including between recycled cells.
 static void clearBands(UIView *view, CGFloat width, SGRThemePalette *theme) {
-    if ([view isKindOfClass:SGRDrawerWash.class] || SGKeepsColor(view) || view.layer.cornerRadius > 0 || SGRIsGlassShape(view) ||
-        [view isKindOfClass:UIScrollView.class] || SGClassNamed(view.class, @"SGAppBackgroundView")) return;
-    if (width > 0 && view.bounds.size.width >= width - 2 * SGRSideMargin) {
-        CGColorRef fill = view.layer.backgroundColor;
-        CGFloat white, alpha;
-        if (fill && ((theme && (CGColorEqualToColor(fill, theme.canvas.CGColor) || CGColorEqualToColor(fill, theme.card.CGColor))) ||
-                     ([[UIColor colorWithCGColor:fill] getWhite:&white alpha:&alpha] && alpha == 1 && white <= 32.0 / 255))) {
-            view.backgroundColor = UIColor.clearColor;
-            view.opaque = NO;
-        }
-    }
+    if (!clearBand(view, width, theme)) return;
     for (UIView *child in view.subviews) clearBands(child, width, theme);
 }
 
+// The list lays out after its controller. The page owns the canvas even when a look replaces the wash.
+static UIView *clearListContainers(UIView *view, SGRThemePalette *theme) {
+    if (!view) return nil;
+    if (objc_getAssociatedObject(view, &pageKey)) return view;
+    UIView *root = clearListContainers(view.superview, theme);
+    return root && clearBand(view, root.bounds.size.width, theme) ? root : nil;
+}
+
 void SGRDrawerPage(UIView *root) {
+    objc_setAssociatedObject(root, &pageKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGRThemePalette *theme = SGRThemeForPage(@"drawer");
     UIColor *canvas = theme.canvas ?: UIColor.blackColor;
     if (![root.backgroundColor isEqual:canvas]) root.backgroundColor = canvas;
@@ -150,31 +192,91 @@ void SGRDrawerEntry(UIControl *entry, UIImageView *icon, UILabel *title, BOOL re
     iconWell(entry, icon.center, refreshAccent);
 }
 
-void SGRDrawerList(UICollectionView *list, BOOL refreshAccent) {
-    SGRThemePalette *theme = SGRThemeForPage(@"drawer");
-    if (!theme && SGIsVisibleColor(list.layer.backgroundColor)) list.backgroundColor = UIColor.clearColor;
-    for (UIView *child in list.subviews) clearBands(child, list.bounds.size.width, theme);
-    for (UICollectionViewCell *cell in list.visibleCells) {
-        UIView *host = cell.contentView;
-        UIView *icon = SGFirstView(host, ^BOOL(UIView *view) {
-            return [view isKindOfClass:SGClassOnce(objc_lookUpClass("SPTEncoreIconView"))];
-        });
-        CGRect frame = icon ? SGFrameIn(icon, host) : CGRectZero;
-        CGPoint center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
-        CGFloat lead = host.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft
-            ? host.bounds.size.width - center.x : center.x;
-        // Only the leading action glyph, never an account disc, status mark or trailing accessory.
-        CGFloat radius = wellSide() / 2;
-        BOOL leading = icon && SGShownUnder(icon, host) && lead >= radius && lead + radius <= SGRActionHeight &&
-            center.y >= radius && center.y + radius <= host.bounds.size.height &&
-            !CGRectIsEmpty(frame) && MAX(frame.size.width, frame.size.height) <= wellSide() &&
-            !SGClassNamed(cell.class, @"AddAccountCell") && !SGClassNamed(cell.class, @"ListeningActivity");
-        for (UIView *v = icon; leading && v != host; v = v.superview)
-            if (v.layer.cornerRadius > 0 || SGClassNamed(v.class, @"Facepile")) leading = NO;
-        if (leading) iconWell(host, center, refreshAccent);
-        else {
-            UIView *well = objc_getAssociatedObject(host, &wellKey);
-            well.hidden = YES;
+BOOL SGRDrawerLeadingIcon(UIView *icon) {
+    for (UIView *view = icon.superview; view; view = view.superview) {
+        if ([view isKindOfClass:UICollectionViewCell.class]) return NO;
+        if (objc_getAssociatedObject(view, &leadingKey) == icon) return YES;
+    }
+    return NO;
+}
+
+static UIView *rowIcon(UIView *host) {
+    return SGFirstView(host, ^BOOL(UIView *view) {
+        return [view isKindOfClass:SGClassOnce(objc_lookUpClass("SPTEncoreIconView"))];
+    });
+}
+
+// Encore.Box springs this shape's opacity and transform over the well. Leave control tracking intact.
+static void updateHighlight(UIView *host, UIView *row) {
+    CALayer *previous = objc_getAssociatedObject(host, &highlightKey);
+    CALayer *highlight = nil;
+    for (CALayer *layer in row.layer.sublayers) {
+        if ([layer isKindOfClass:CAShapeLayer.class] && [layer.name isEqual:@"com.spotify.encore.animationLayer"]) {
+            highlight = layer;
+            break;
         }
     }
+    if (previous == highlight) return;
+    previous.hidden = NO;
+    if (highlight.hidden) highlight = nil;
+    highlight.hidden = YES;
+    objc_setAssociatedObject(host, &highlightKey, highlight, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void layoutRow(UICollectionViewCell *cell, UIView *icon, SGRThemePalette *theme, BOOL refreshAccent) {
+    UIView *host = cell.contentView;
+    CGRect frame = icon ? SGFrameIn(icon, host) : CGRectZero;
+    CGPoint center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    CGFloat lead = host.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft
+        ? host.bounds.size.width - center.x : center.x;
+    // Only the leading action glyph, never an account disc, status mark or trailing accessory.
+    CGFloat radius = wellSide() / 2;
+    BOOL leading = icon && SGShownUnder(icon, host) && lead >= radius && lead + radius <= SGRActionHeight &&
+        center.y >= radius && center.y + radius <= host.bounds.size.height &&
+        !CGRectIsEmpty(frame) && MAX(frame.size.width, frame.size.height) <= wellSide() &&
+        !SGClassNamed(cell.class, @"AddAccountCell") && !SGClassNamed(cell.class, @"ListeningActivity");
+    UIView *row = nil;
+    for (UIView *v = icon; leading && v != host; v = v.superview) {
+        if ([v isKindOfClass:SGClassOnce(objc_lookUpClass("_TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow"))]) row = v;
+        if ((v.layer.cornerRadius > 0 && v.bounds.size.width < host.bounds.size.width - 2 * SGRSideMargin) ||
+            [v isKindOfClass:UIScrollView.class] || SGClassNamed(v.class, @"Facepile")) leading = NO;
+    }
+    updateHighlight(host, leading ? row : nil);
+    UIView *previous = objc_getAssociatedObject(host, &leadingKey);
+    UIView *current = leading && theme ? icon : nil;
+    if (previous != current) {
+        objc_setAssociatedObject(host, &leadingKey, current, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (previous && SGRThemeStyle && [previous isDescendantOfView:host]) SGRThemeStyle(previous, nil, nil);
+    }
+    if (current && SGRThemeStyle) SGRThemeStyle(current, theme.primary, nil);
+    if (leading) iconWell(host, center, refreshAccent);
+    else {
+        UIView *well = objc_getAssociatedObject(host, &wellKey);
+        well.hidden = YES;
+    }
+}
+
+void SGRDrawerLayoutIcon(UIView *icon) {
+    UICollectionViewCell *cell = nil;
+    for (UIView *parent = icon.superview; parent; parent = parent.superview) {
+        if ([parent isKindOfClass:UICollectionViewCell.class]) cell = (id)parent;
+        if (![parent isKindOfClass:UIScrollView.class]) continue;
+        if (cell && SGClassNamed(parent.class, @"SideDrawerListCollectionView") && rowIcon(cell.contentView) == icon)
+            layoutRow(cell, icon, SGRThemeForPage(@"drawer"), NO);
+        return;
+    }
+}
+
+void SGRDrawerList(UICollectionView *list, BOOL refreshAccent) {
+    SGRThemePalette *theme = SGRThemeForPage(@"drawer");
+    UIView *root = clearListContainers(list.superview, theme);
+    CGColorRef fill = list.layer.backgroundColor;
+    if (!theme && (SGIsVisibleColor(fill) || bandFill(fill, nil))) list.backgroundColor = UIColor.clearColor;
+    if (theme && SGRThemeStyle && root && fill && CGColorGetAlpha(fill) > 0) {
+        SGRDrawerWash *wash = objc_getAssociatedObject(root, &washKey);
+        if (!wash || !wash.hidden) SGRThemeStyle(list, nil, UIColor.clearColor);
+    }
+    for (UIView *child in list.subviews) clearBands(child, list.bounds.size.width, theme);
+    for (UICollectionViewCell *cell in list.visibleCells)
+        layoutRow(cell, rowIcon(cell.contentView), theme, refreshAccent);
 }

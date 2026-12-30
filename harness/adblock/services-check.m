@@ -5,9 +5,9 @@
 #import "AdBlock.h"
 #include <stdlib.h>
 
-BOOL SGHidden(NSString *key) {
+BOOL SGEnabled(NSString *key) {
     const char *value = getenv([key isEqualToString:SGKeyHideAds] ? "HIDE_ADS" : "HIDE_UPSELLS");
-    return value && atoi(value);
+    return !value || atoi(value);
 }
 void SGAdBlockCountOne(NSString *label) {}
 @implementation UIView
@@ -68,7 +68,7 @@ int main(void) {
         }
         int baseBefore = deliveries;
         ((void (*)(id, SEL))objc_msgSend)([base new], @selector(load));
-        if (deliveries - baseBefore != (SGHidden(SGKeyHideAds) ? 0 : 1)) {
+        if (deliveries - baseBefore != (SGEnabled(SGKeyHideAds) ? 0 : 1)) {
             NSLog(@"FAIL base ad service did not obey Hide ads");
             failures++;
         }
@@ -103,7 +103,7 @@ int main(void) {
                 failures++;
                 continue;
             }
-            BOOL blocked = i != 2 && SGHidden([gate isEqualToString:@"upsells"] ? SGKeyHideUpsells : SGKeyHideAds);
+            BOOL blocked = i != 2 && SGEnabled([gate isEqualToString:@"upsells"] ? SGKeyHideUpsells : SGKeyHideAds);
             if (deliveries - before != (blocked ? 0 : 1)) {
                 NSLog(@"FAIL service %s did not obey its gate", target->className);
                 failures++;
@@ -113,7 +113,7 @@ int main(void) {
         [[ServiceParent new] load];
         if (deliveries != before + 1) failures++;
         printf("services: Hide ads=%d Hide upsells=%d failures=%d\n",
-               SGHidden(SGKeyHideAds), SGHidden(SGKeyHideUpsells), failures);
+               SGEnabled(SGKeyHideAds), SGEnabled(SGKeyHideUpsells), failures);
         return failures ? EXIT_FAILURE : EXIT_SUCCESS;
     }
 }

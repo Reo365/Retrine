@@ -51,7 +51,7 @@
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)pan shouldReceiveTouch:(UITouch *)touch {
-    if (_reordering || _returning || _djOwned) return NO;
+    if (_reordering) return NO;
     for (UIView *view = touch.view; view && view != pan.view; view = view.superview) {
         if (queueGrip(view) || [view isKindOfClass:UIButton.class]) return NO;
         if ([view isKindOfClass:SGRQueueTrackCell.class]) {
@@ -68,12 +68,8 @@
     // UIKit subtracts touch slop from translation, leaving zero at the recognition boundary.
     CGPoint point = [pan locationInView:pan.view];
     CGFloat dx = point.x - _swipeOrigin.x;
-    if (fabs(dx) <= fabs(point.y - _swipeOrigin.y) || !_touchedRow || _reordering || _returning) return NO;
-    if (_swipedRow == _touchedRow) return YES;
-    NSIndexPath *path = [self.tableView indexPathForCell:_touchedRow];
-    if (!path) return NO;
-    BOOL rtl = _touchedRow.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    return [self allowsQueueActionForTrack:[self trackAt:path] group:[self groupAt:path.section] leading:(dx > 0) != rtl];
+    // Even an unavailable action must cancel the table's pending row selection.
+    return !_reordering && fabs(dx) > fabs(point.y - _swipeOrigin.y) && _touchedRow && [self.tableView indexPathForCell:_touchedRow] != nil;
 }
 
 - (void)swipeRow:(UIPanGestureRecognizer *)pan {

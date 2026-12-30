@@ -5,7 +5,10 @@
 // doubles. A failed check exits 1 with its name.
 #import <UIKit/UIKit.h>
 #import "../reduce-motion-fixture.h"
+#import "Core/SGPowerMode.h"
+#import "Settings/SGMotion.h"
 #import "../harness-fail.h"
+#import "../shared/progress-line.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SGPlayingArtwork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
@@ -37,6 +40,7 @@ static NSUInteger sg_titleReads;
 @end
 
 @interface SPTPlayerState ()
+@property (nonatomic, readwrite) BOOL isPaused;
 @property (nonatomic, readwrite) SPTPlayerTrack *track;
 @property (nonatomic, readwrite) NSArray *future;
 @property (nonatomic, readwrite) NSArray *reverse;
@@ -224,6 +228,13 @@ static void expect(NSString *name, UIView *page, NSString *title, NSString *arti
 
 // The text size is the app's (stubs.m) and the window's traits, which is how UIKit tells a view the size changed.
 extern UIContentSizeCategory sg_harnessTextSize;
+extern SGRLook *sg_harnessLook;
+@interface HarnessLook : NSObject
+@property (nonatomic) BOOL square;
+@property (nonatomic) UIColor *barInk, *barDim;
+@end
+@implementation HarnessLook
+@end
 
 static void setTextSize(UIWindow *window, UIContentSizeCategory category) {
     sg_harnessTextSize = category;
@@ -263,6 +274,38 @@ static void checkTextSize(void) {
     }
     if ([small isEqualToString:large]) HARNESS_FAIL(@"same %@ / %@", small, large);
     HARNESS_CHECK([textLook(kept) isEqualToString:small]);
+}
+
+static void checkMarqueeHeat(SGMarqueeLabel *title) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    id motion = [prefs objectForKey:SGKeyMotionLowPower], optimize = [prefs objectForKey:SGKeyOptimizeLowPower];
+    SGSetEnabled(SGKeyMotionLowPower, YES);
+    SGSetEnabled(SGKeyOptimizeLowPower, YES);
+    Method thermal = class_getInstanceMethod(NSProcessInfo.processInfo.class, @selector(thermalState));
+    Method power = class_getInstanceMethod(NSProcessInfo.processInfo.class, @selector(isLowPowerModeEnabled));
+    __block NSProcessInfoThermalState heat = NSProcessInfoThermalStateNominal;
+    IMP readHeat = imp_implementationWithBlock(^NSProcessInfoThermalState(id info) { return heat; });
+    IMP readPower = imp_implementationWithBlock(^BOOL(id info) { return YES; });
+    IMP oldHeat = method_setImplementation(thermal, readHeat);
+    IMP oldPower = method_setImplementation(power, readPower);
+    CALayer *strip = title.subviews.firstObject.layer;
+    CAAnimation *(^post)(NSProcessInfoThermalState) = ^CAAnimation *(NSProcessInfoThermalState state) {
+        heat = state;
+        [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoThermalStateDidChangeNotification object:nil];
+        [title layoutIfNeeded];
+        return [strip animationForKey:@"sg.marquee"];
+    };
+    CFTimeInterval start = post(NSProcessInfoThermalStateNominal).beginTime;
+    HARNESS_CHECK(start && post(NSProcessInfoThermalStateFair).beginTime == start);
+    HARNESS_CHECK(!post(NSProcessInfoThermalStateSerious));
+    HARNESS_CHECK(post(NSProcessInfoThermalStateFair));
+    method_setImplementation(power, oldPower);
+    method_setImplementation(thermal, oldHeat);
+    imp_removeBlock(readPower);
+    imp_removeBlock(readHeat);
+    [prefs setObject:motion forKey:SGKeyMotionLowPower];
+    [prefs setObject:optimize forKey:SGKeyOptimizeLowPower];
+    SGPrefsChanged();
 }
 
 // The pager lays out its neighbour before scrolling it into view. No placeText or
@@ -367,6 +410,7 @@ static void checkPagedMarquee(BOOL reduced) {
         HARNESS_CHECK(!text.title.scrollingPaused && [label animationForKey:@"sg.marquee"] && label.speed == 1);
 
         SGMarqueeLabel *standalone = [[SGMarqueeLabel alloc] initWithFrame:CGRectMake(0, 0, 120, 20)];
+        standalone.traitOverrides.displayScale = 2;
         standalone.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         standalone.text = @"A standalone marquee label whose owner holds scrollingPaused across resign";
         [host addSubview:standalone];
@@ -409,6 +453,7 @@ static void checkPagedMarquee(BOOL reduced) {
         [standalone layoutIfNeeded];
         HARNESS_CHECK([standaloneLayer animationForKey:@"sg.marquee"] && standaloneLayer.speed == 1 &&
                       standaloneLayer.beginTime == 0 && standaloneLayer.timeOffset == 0);
+        checkMarqueeHeat(standalone);
         [standalone removeFromSuperview];
     }
     sg_checks++;
@@ -496,7 +541,61 @@ static CALayer *opaqueGradient(UIView *row) {
     return gradient;
 }
 
-static void checkForegroundText(void) {
+static void checkReportedText(dispatch_block_t done) {
+    SPTPlayerState *savedState = sg_state;
+    sg_state = [SPTPlayerState new];
+    sg_state.track = makeTrack(nil, nil);
+    sg_state.track.URI = @"spotify:track:often";
+    UIScrollView *pager = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 300, 56)];
+    pager.traitOverrides.displayScale = 1;
+    [UIApplication.sharedApplication.delegate.window.rootViewController.view addSubview:pager];
+    HarnessPage *cell = informationPage(pager, 0, @"current:spotify:track:often", @"Often", @"The Weeknd", NO);
+    SGRBarText *bound = objc_getAssociatedObject(cell.page, &kTextKey);
+    UIView *unit = cell.page.contentView.subviews.firstObject;
+    UILabel *title = (UILabel *)unit.subviews[0].subviews.firstObject;
+    UILabel *artist = (UILabel *)unit.subviews[1].subviews.firstObject;
+    title.text = artist.text = nil;
+    [sg_optionsWatcher playerStateDidReport:sg_state];
+    HarnessWhen(@"empty labels before metadata", ^BOOL {
+        return !bound.title.text.length && !bound.artists.text.length;
+    }, ^{
+        sg_state.track = makeTrack(@"Often", @"The Weeknd");
+        sg_state.track.URI = @"spotify:track:often";
+        [sg_optionsWatcher playerStateDidReport:sg_state];
+        HarnessWhen(@"same-URI metadata on a blank page", ^BOOL {
+            return [bound.title.text isEqual:@"Often"] && [bound.artists.text isEqual:@"The Weeknd"];
+        }, ^{
+            title.text = @"Often";
+            dispatch_async(dispatch_get_main_queue(), ^{
+                HARNESS_CHECK([bound.title.text isEqual:@"Often"] && [bound.artists.text isEqual:@"The Weeknd"]);
+                artist.text = @"The Weeknd, Guest";
+                HarnessWhen(@"native credits replace player metadata", ^BOOL {
+                    return [bound.artists.text isEqual:@"The Weeknd, Guest"];
+                }, ^{
+                    sg_state.track = makeTrack(@"Stay High", @"Juice WRLD");
+                    sg_state.track.URI = @"spotify:track:stay";
+                    cell.item = [HarnessInformation itemWithID:@"current:spotify:track:stay" title:@"Stay High" subtitle:@"Juice WRLD"];
+                    title.text = @"Stay High";
+                    HarnessWhen(@"new title without previous credits", ^BOOL {
+                        return [bound.title.text isEqual:@"Stay High"] && [bound.artists.text isEqual:@"Juice WRLD"];
+                    }, ^{
+                        cell.item = [HarnessInformation itemWithID:@"next:spotify:track:stay" title:@"Stay High" subtitle:@"Juice WRLD"];
+                        title.text = artist.text = nil;
+                        HarnessWhen(@"no borrowed metadata on neighbor", ^BOOL {
+                            return !bound.title.text.length && !bound.artists.text.length;
+                        }, ^{
+                            [pager removeFromSuperview];
+                            sg_state = savedState;
+                            dispatch_async(dispatch_get_main_queue(), done);
+                        });
+                    });
+                });
+            });
+        });
+    });
+}
+
+static void checkForegroundText(dispatch_block_t done) {
     UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
     UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 40)];
     page.accessibilityIdentifier = kPageId;
@@ -663,7 +762,35 @@ static void checkForegroundText(void) {
     [nextPage removeFromSuperview];
     sg_state = savedState;
     sgr_nowPlayingRoot = savedRoot;
-    [page removeFromSuperview];
+    UIView *marquee = fresh.subviews.firstObject;
+    UILabel *nativeTitle = (UILabel *)marquee.subviews.firstObject;
+    UILabel *nativeArtist = (UILabel *)fresh.subviews[1].subviews.firstObject;
+    nativeTitle.text = nativeArtist.text = nil;
+    HarnessWhen(@"cleared reuse labels", ^BOOL {
+        return !text.title.text.length && !text.artists.text.length;
+    }, ^{
+        nativeTitle.attributedText = [[NSAttributedString alloc] initWithString:@"Often"];
+        HarnessWhen(@"late attributed title", ^BOOL {
+            return [text.title.text isEqual:@"Often"] && !text.artists.text.length;
+        }, ^{
+            nativeArtist.text = @"The Weeknd";
+            HarnessWhen(@"late plain credits", ^BOOL {
+                return [text.artists.text isEqual:@"The Weeknd"];
+            }, ^{
+                onlyOverlay();
+                [nativeTitle removeFromSuperview];
+                copy.text = @"Reminder";
+                [marquee addSubview:copy];
+                HarnessWhen(@"replacement label", ^BOOL {
+                    return [text.title.text isEqual:@"Reminder"] && [text.artists.text isEqual:@"The Weeknd"];
+                }, ^{
+                    onlyOverlay();
+                    [page removeFromSuperview];
+                    checkReportedText(done);
+                });
+            });
+        });
+    });
 }
 
 static void checkInlineArtist(void) {
@@ -781,6 +908,92 @@ static SGRBarNextButton *skipIn(UIStackView *stack, BOOL previous) {
 static SGRBarNextButton *nextIn(UIStackView *stack) { return skipIn(stack, NO); }
 static SGRBarNextButton *previousIn(UIStackView *stack) { return skipIn(stack, YES); }
 
+static void checkTuckedTeardown(void) {
+    __weak UIView *retiredAdd;
+    __weak UIView *retiredDevice;
+    __weak UIView *retiredBar;
+    @autoreleasepool {
+        UIView *bar = [UIView new];
+        UIStackView *buttons = [UIStackView new];
+        [bar addSubview:buttons];
+        retiredBar = bar;
+        retiredAdd = buttonItem(buttons, @"Components.UI.AddToButton");
+        retiredDevice = buttonItem(buttons, @"Components.ConnectButtonOutputSwitcher");
+        buttonItem(buttons, kPlayId);
+        tuckNativeItems(bar, bar, NO, YES);
+        HARNESS_CHECK(retiredAdd.hidden && retiredDevice.hidden);
+        [retiredAdd removeFromSuperview];
+        tuckNativeItems(bar, bar, NO, YES);
+        retiredDevice.hidden = NO;
+        HARNESS_CHECK(retiredDevice.hidden);
+    }
+    HARNESS_AWAIT(!retiredBar && !retiredAdd && !retiredDevice);
+}
+
+static void checkRestoredControls(void) {
+    UIViewController *priorContainer = sg_container;
+    UIView *priorRoot = sgr_nowPlayingRoot;
+    BOOL priorNeedsStyle = sg_barNeedsStyle;
+    UIViewController *container = [_TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController new];
+    UIViewController *bar = [_TtC18NowPlaying_BarImpl27NowPlayingBarViewController new];
+    [container addChildViewController:bar];
+    [container.view addSubview:bar.view];
+    bar.view.frame = CGRectMake(0, 0, 530, 76);
+    bar.view.traitOverrides.displayScale = 2;
+    UIStackView *buttons = [UIStackView new];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[[UIView new], buttons]];
+    row.frame = CGRectMake(68, 16, 450, 44);
+    [bar.view addSubview:row];
+    UIView *device = buttonItem(buttons, @"Components.ConnectButtonOutputSwitcher");
+    UIView *add = buttonItem(buttons, @"Components.UI.AddToButton");
+    UIButton *save = (id)add.subviews.firstObject;
+    UIView *play = buttonItem(buttons, kPlayId);
+    SPTPlayerState *prior = sg_state;
+    sg_state = [SPTPlayerState new];
+    sg_state.track = makeTrack(@"Restored", @"Artist");
+    sg_state.isPaused = YES;
+    SGSetInt(SGRKeyBarControls, SGRBarPreviousPlayNext);
+    sg_barInactive = YES;
+    [bar viewDidLayoutSubviews];
+    HARNESS_CHECK(add.hidden);
+    save.selected = YES;
+    add.hidden = NO;
+    HARNESS_CHECK(add.hidden && save.selected);
+    sg_barInactive = NO;
+    sg_wide = YES;
+    SGRBarButtons layout = buttonRow(bar.view);
+    tuckExtras(bar.view, layout, SGRBarTuckCapsule, 0);
+    placeCapsuleButtons(bar.view, layout, YES);
+    [row layoutIfNeeded];
+    SGRBarNextButton *prev = previousIn(row);
+    CGFloat x = prev.frame.origin.x;
+    for (NSNumber *liked in @[@NO, @YES]) {
+        sg_state.track = makeTrack(liked.boolValue ? @"Saved" : @"Unsaved", @"Artist");
+        save.selected = liked.boolValue;
+        [UIView animateWithDuration:1 animations:^{ add.hidden = device.hidden = NO; }];
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass) tuckExtras(bar.view, layout, SGRBarTuckCapsule, 0);
+            [row layoutIfNeeded];
+            CGRect playBox = [play convertRect:play.bounds toView:row];
+            HARNESS_CHECK(prev && prev.frame.origin.x == x && CGRectGetMaxX(prev.frame) == CGRectGetMinX(playBox));
+            HARNESS_CHECK(add.hidden && device.hidden && save.selected == liked.boolValue);
+        }
+    }
+    sg_wide = NO;
+    SGSetInt(SGRKeyBarControls, SGRBarPlayLike);
+    tuckExtras(bar.view, layout, SGRBarTuckNone, 0);
+    HARNESS_CHECK(!add.hidden && add.alpha == 1 && save.selected && save.enabled);
+    save.selected = NO;
+    tuckExtras(bar.view, layout, SGRBarTuckNone, 0);
+    HARNESS_CHECK(!add.hidden && !save.selected && save.enabled);
+    unset(SGRKeyBarControls);
+    sg_state = prior;
+    sg_container = priorContainer;
+    sgr_nowPlayingRoot = priorRoot;
+    sg_barNeedsStyle = priorNeedsStyle;
+    puts("PASS paused launch, native saved-state changes and gap-free wide transport");
+}
+
 // All 4 control presets on full and inline bars, legacy pref migration, 44x44 touch targets, and width fallback.
 static void checkNextButton(void) {
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 360, 56)];
@@ -805,6 +1018,17 @@ static void checkNextButton(void) {
     if (!next || previousIn(row) || !add.hidden || row.arrangedSubviews.lastObject != next || next.hidden || ![stack.arrangedSubviews isEqualToArray:spotify]) {
         HARNESS_FAIL(@"controls default: wanted Next last and Add hidden, got next=%@ prev=%@ addHidden=%d", next, previousIn(row), add.hidden);
     }
+    sg_checks++;
+
+    // A look with a light plate takes its own dark ink for the title and the mod's buttons alike.
+    HarnessLook *look = [HarnessLook new];
+    look.barInk = SGColorRGB(0x0B2740);
+    sg_harnessLook = (id)look;
+    tuckExtras(bar, buttonRow(bar), SGRBarTuckNone, 360);
+    HARNESS_CHECK([next.tintColor isEqual:look.barInk] && [[SGRBarText new].title.textColor isEqual:look.barInk]);
+    sg_harnessLook = nil;
+    tuckExtras(bar, buttonRow(bar), SGRBarTuckNone, 360);
+    HARNESS_CHECK([next.tintColor isEqual:UIColor.whiteColor]);
     sg_checks++;
 
     // Legacy Next off -> Play only.
@@ -854,15 +1078,20 @@ static void checkNextButton(void) {
     [host addSubview:bar];
     [bar layoutIfNeeded];
     CGFloat reach = 44.0 / 2 - 0.5;
-    for (SGRBarNextButton *btn in @[prev, next]) {
-        CGPoint mid = [btn convertPoint:CGPointMake(CGRectGetMidX(btn.bounds), CGRectGetMidY(btn.bounds)) toView:bar];
-        for (int corner = 0; corner < 4; corner++) {
-            CGPoint p = CGPointMake(mid.x + (corner & 1 ? reach : -reach), mid.y + (corner & 2 ? reach : -reach));
-            if (skipButtonHit(btn, bar, p, nil) != btn) {
-                HARNESS_FAIL(@"skip button %@: %@ outside 44x44 touch target", btn.accessibilityIdentifier, NSStringFromCGPoint(p));
+    for (NSNumber *size in @[@(SGRBarButtonSizeCompact), @(SGRBarButtonSizeStandard)]) {
+        SGSetInt(SGRKeyBarButtonSize, size.integerValue);
+        tuckExtras(bar, buttonRow(bar), SGRBarTuckNone, 360);
+        for (SGRBarNextButton *btn in @[prev, next]) {
+            CGPoint mid = [btn convertPoint:CGPointMake(CGRectGetMidX(btn.bounds), CGRectGetMidY(btn.bounds)) toView:bar];
+            for (int corner = 0; corner < 4; corner++) {
+                CGPoint p = CGPointMake(mid.x + (corner & 1 ? reach : -reach), mid.y + (corner & 2 ? reach : -reach));
+                if (skipButtonHit(btn, bar, p, nil) != btn) {
+                    HARNESS_FAIL(@"skip button %@: %@ outside 44x44 touch target", btn.accessibilityIdentifier, NSStringFromCGPoint(p));
+                }
             }
         }
     }
+    unset(SGRKeyBarButtonSize);
     sg_checks++;
 
     sg_player = [SGHarnessPlayer new];
@@ -1124,6 +1353,60 @@ static void checkListeningBanner(BOOL nested) {
 static __weak UIView *suppressedLine;
 void SGRProgressVisibilityChanged(void) { suppressedLine = sgr_hiddenBarProgress; }
 
+@interface HarnessDurationElement : UIView
+@property(nonatomic) NSUInteger traversals;
+@end
+@implementation HarnessDurationElement
+- (NSArray<UIView *> *)subviews {
+    ++_traversals;
+    return super.subviews;
+}
+@end
+
+static UIView *attachBarCard(UIViewController *container) {
+    UIViewController *child = [UIViewController new];
+    [container addChildViewController:child];
+    child.view.frame = container.view.bounds;
+    [container.view addSubview:child.view];
+    [child didMoveToParentViewController:container];
+    UIView *card = [[UIView alloc] initWithFrame:child.view.bounds];
+    [child.view addSubview:card];
+    return card;
+}
+
+// The pixels the line lights on a capsule `height` high: the glass's last point, each row from the glass's outline on one
+// side to its outline on the other, and nothing outside it. The glass has moved there from a narrower place.
+static void checkDrawnLine(UIWindow *window, CGFloat height, BOOL unnamed) {
+    const int scale = 3, margin = 10;
+    const CGRect glass = CGRectMake(margin, margin, 220, height);
+    UIView *root = [[UIView alloc] initWithFrame:CGRectMake(0, 100, 220 + 2 * margin, height + 2 * margin)];
+    root.traitOverrides.displayScale = scale;
+    root.backgroundColor = UIColor.blackColor;
+    UIView *pane = [UIView new], *slot = [[UIView alloc] initWithFrame:root.bounds];
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 2)];
+    line.backgroundColor = UIColor.whiteColor;
+    [window addSubview:root];
+    // The card's own clip, over the same frame as the glass, leaves the line's ends as they are.
+    UIView *card = [[UIView alloc] initWithFrame:glass];
+    card.clipsToBounds = YES;
+    roundView(card, height / 2);
+    slot.frame = [root convertRect:root.bounds toView:card];
+    [root addSubview:pane];
+    [root addSubview:card];
+    [card addSubview:slot];
+    [slot addSubview:line];
+    SGRDurationFollower *follower = [SGRDurationFollower new];
+    for (NSValue *place in @[[NSValue valueWithCGRect:CGRectMake(margin + 30, 4, 160, height)], [NSValue valueWithCGRect:glass]]) {
+        pane.frame = place.CGRectValue;
+        if (unnamed) placeUnnamedProgress(line, root, pane.frame);
+        else [follower follow:slot glass:pane];
+    }
+    expectOneOutline(unnamed ? line : slot, root);
+    expectProgressLine(shotOf(root, root.bounds), root, root.bounds, glass, CGRectGetMaxY(glass));
+    [root removeFromSuperview];
+    sg_checks++;
+}
+
 static void checkDurationTracking(UIWindow *window) {
     SGSetEnabled(SGRKeyBarCompact, NO);
     unset(SGRHideBarProgress);
@@ -1134,9 +1417,8 @@ static void checkDurationTracking(UIWindow *window) {
     container.view.traitOverrides.displayScale = 3;
     [host addSubview:container.view];
     [container didMoveToParentViewController:window.rootViewController];
-    UIView *card = [[UIView alloc] initWithFrame:container.view.bounds];
+    UIView *card = attachBarCard(container);
     card.backgroundColor = UIColor.grayColor;
-    [container.view addSubview:card];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(56, 12, 190, 32)];
     title.text = @"Track";
     UIButton *play = [[UIButton alloc] initWithFrame:CGRectMake(300, 8, 40, 40)];
@@ -1144,23 +1426,45 @@ static void checkDurationTracking(UIWindow *window) {
     [card addSubview:play];
     UIView *duration = [[UIView alloc] initWithFrame:CGRectMake(8, 54, 332, 2)];
     duration.accessibilityIdentifier = @"now-playing-bar-duration";
-    UIView *line = [[UIView alloc] initWithFrame:duration.bounds];
+    UIView *line = [UIView new];
+    line.translatesAutoresizingMaskIntoConstraints = NO;
     [duration addSubview:line];
     [card addSubview:duration];
+    NSArray *edges = @[[line.leadingAnchor constraintEqualToAnchor:duration.leadingAnchor],
+                       [line.trailingAnchor constraintEqualToAnchor:duration.trailingAnchor],
+                       [line.topAnchor constraintEqualToAnchor:duration.topAnchor],
+                       [line.bottomAnchor constraintEqualToAnchor:duration.bottomAnchor]];
+    [NSLayoutConstraint activateConstraints:edges];
     styleNowPlayingBar(container);
+    [duration layoutIfNeeded];
     CGRect visible = [line convertRect:line.bounds toView:card];
-    HARNESS_CHECK(card.layer.cornerRadius == 28 && CGRectEqualToRect(visible, CGRectMake(19, 53, 310, 1)));
+    HARNESS_CHECK(card.layer.cornerRadius == 28 && CGRectEqualToRect(visible, CGRectMake(20, 55, 308, 1)));
     HARNESS_CHECK(line.clipsToBounds && line.layer.cornerRadius == 1);
     HARNESS_CHECK(!duration.hidden);
+    [NSLayoutConstraint deactivateConstraints:edges];
+    line.translatesAutoresizingMaskIntoConstraints = YES;
+    sg_inline = container.view;
+    sg_cardGlass.frame = CGRectMake(0, 4, 240, 48);
+    [sg_durationFollower follow:duration glass:sg_cardGlass];
+    HARNESS_CHECK(CGRectEqualToRect([line convertRect:line.bounds toView:card], CGRectMake(16, 51, 208, 1)));
+    sg_inline = nil;
+    styleNowPlayingBar(container);
+    HARNESS_CHECK(CGRectEqualToRect([line convertRect:line.bounds toView:card], visible));
     CGRect glassFrame = sg_cardGlass.frame, titleFrame = title.frame, playFrame = play.frame;
     line.center = CGPointMake(162, 1);
     [sg_durationFollower follow:duration glass:sg_cardGlass];
+    HARNESS_CHECK(!sg_durationFollower.link && CGRectEqualToRect([line convertRect:line.bounds toView:card], visible));
+    [UIView animateWithDuration:1 animations:^{
+        line.center = CGPointMake(164, 1);
+        [sg_durationFollower follow:duration glass:sg_cardGlass];
+    }];
     HARNESS_CHECK(sg_durationFollower.link);
     SGSetEnabled(SGRHideBarProgress, YES);
     SGRNowPlayingBarFollowTabBar();
     HARNESS_CHECK(duration.hidden && suppressedLine == duration && !sg_durationFollower.link);
     HARNESS_CHECK(CGRectEqualToRect(sg_cardGlass.frame, glassFrame) && CGRectEqualToRect(card.frame, container.view.bounds) &&
                   CGRectEqualToRect(title.frame, titleFrame) && CGRectEqualToRect(play.frame, playFrame));
+    [line.layer removeAnimationForKey:@"position"];
     line.transform = CGAffineTransformIdentity;
     line.center = CGPointMake(166, 1);
     [sg_durationFollower follow:duration glass:sg_cardGlass];
@@ -1191,25 +1495,61 @@ static void checkDurationTracking(UIWindow *window) {
         SGRDurationFollower *follower = [SGRDurationFollower new];
         [follower follow:duration glass:card];
         visible = [line convertRect:line.bounds toView:card];
-        HARNESS_CHECK(CGRectEqualToRect(visible, h == 76 ? CGRectMake(27, 73, 298, 1) : CGRectMake(16, 45, 320, 1)));
-        CGFloat y = CGRectGetMaxY(visible) - radius;
-        HARNESS_CHECK(hypot(CGRectGetMinX(visible) - radius, y) < radius &&
-                      hypot(CGRectGetMaxX(visible) - (352 - radius), y) < radius);
+        HARNESS_CHECK(CGRectEqualToRect(visible, h == 76 ? CGRectMake(28, 75, 296, 1) : CGRectMake(16, 47, 320, 1)));
+        CGFloat y = CGRectGetMinY(visible) - radius;
+        HARNESS_CHECK(hypot(CGRectGetMinX(visible) - radius, y) >= radius &&
+                      hypot(CGRectGetMaxX(visible) - (352 - radius), y) >= radius);
     }
     sg_capsule = NO;
     sg_inline = nil;
     // A duration slot holding Spotify's element view: taller than the slider's track, which UIKit insets in the slider.
     [line removeFromSuperview];
     duration.frame = CGRectMake(8, 18, 336, 30);
-    UIView *element = [[UIView alloc] initWithFrame:duration.bounds];
-    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(4, 5, 328, 20)];
+    HarnessDurationElement *element = [[HarnessDurationElement alloc] initWithFrame:duration.bounds];
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(-40, 14, 370, 20)];
     [element addSubview:slider];
     [duration addSubview:element];
-    [[SGRDurationFollower new] follow:duration glass:card];
+    styleNowPlayingBar(container);
+    SGRDurationFollower *follower = sg_durationFollower;
+    CGAffineTransform initial = element.transform;
+    slider.frame = CGRectMake(4, 5, 328, 20);
+    SGSetEnabled(SGRHideBarProgress, YES);
+    SGRNowPlayingBarSliderLaidOut(slider);
+    HARNESS_CHECK(CGAffineTransformEqualToTransform(element.transform, initial));
+    SGSetEnabled(SGRHideBarProgress, NO);
+    sg_barInactive = YES;
+    SGRNowPlayingBarSliderLaidOut(slider);
+    HARNESS_CHECK(CGAffineTransformEqualToTransform(element.transform, initial));
+    sg_barInactive = NO;
+    SGRNowPlayingBarSliderLaidOut(slider);
     CGRect drawn = [card convertRect:[slider trackRectForBounds:slider.bounds] fromView:slider];
     HARNESS_CHECK(card.bounds.size.height == 48 && fabs(CGRectGetMinX(drawn) - 16) < 0.001 &&
-                  fabs(CGRectGetMaxX(drawn) - 336) < 0.001 && fabs(CGRectGetMaxY(drawn) - 46) < 0.001 &&
+                  fabs(CGRectGetMaxX(drawn) - 336) < 0.001 && fabs(CGRectGetMaxY(drawn) - 48) < 0.001 &&
                   fabs(CGRectGetHeight(drawn) - 1) < 0.001);
+    CGAffineTransform settled = element.transform;
+    SGRNowPlayingBarSliderLaidOut(slider);
+    SGRNowPlayingBarSliderLaidOut(slider);
+    HARNESS_CHECK(!follower.link && CGAffineTransformEqualToTransform(element.transform, settled));
+    element.traversals = 0;
+    [follower place:YES];
+    HARNESS_CHECK(!element.traversals);
+    [slider removeFromSuperview];
+    UISlider *replacement = [[UISlider alloc] initWithFrame:CGRectMake(18, 0, 280, 20)];
+    [element addSubview:replacement];
+    [follower follow:duration glass:card];
+    drawn = [card convertRect:[replacement trackRectForBounds:replacement.bounds] fromView:replacement];
+    HARNESS_CHECK(fabs(CGRectGetMinX(drawn) - 16) < 0.001 && fabs(CGRectGetMaxX(drawn) - 336) < 0.001 &&
+                  fabs(CGRectGetMaxY(drawn) - 48) < 0.001);
+    [element removeFromSuperview];
+    styleNowPlayingBar(container);
+    HARNESS_CHECK(!sg_durationFollower.duration);
+    UIView *lateElement = [[UIView alloc] initWithFrame:duration.bounds];
+    [lateElement addSubview:replacement];
+    [duration addSubview:lateElement];
+    SGRNowPlayingBarSliderLaidOut(replacement);
+    drawn = [card convertRect:[replacement trackRectForBounds:replacement.bounds] fromView:replacement];
+    HARNESS_CHECK(fabs(CGRectGetMinX(drawn) - 16) < 0.001 && fabs(CGRectGetMaxX(drawn) - 336) < 0.001 &&
+                  fabs(CGRectGetMaxY(drawn) - 48) < 0.001 && fabs(CGRectGetHeight(drawn) - 1) < 0.001);
     SGSetEnabled(SGRHideBarProgress, YES);
     SGRNowPlayingBarFollowTabBar();
     HARNESS_CHECK(duration.hidden);
@@ -1232,7 +1572,7 @@ static void checkDurationTracking(UIWindow *window) {
     unset(SGRHideBarProgress);
     SGRNowPlayingBarFollowTabBar();
     HARNESS_CHECK(!stripe.hidden && !suppressedLine);
-    HARNESS_CHECK(CGRectEqualToRect(stripe.frame, CGRectMake(16, 45, 320, 1)));
+    HARNESS_CHECK(CGRectEqualToRect(stripe.frame, CGRectMake(16, 47, 320, 1)));
     HARNESS_CHECK(stripe.clipsToBounds && stripe.layer.cornerRadius == .5);
     unset(SGRKeyBarCompact);
     [container willMoveToParentViewController:nil];
@@ -1249,16 +1589,19 @@ static void checkDurationTracking(UIWindow *window) {
     sg_durationFollower = [SGRDurationFollower new];
     [sg_durationFollower follow:slot glass:pane];
     CGPoint midpoint = CGPointMake(150, 1);
-    HARNESS_CHECK(CGRectGetMaxY(track.frame) == 56 && [track convertPoint:midpoint toView:slot].x == 120);
+    HARNESS_CHECK(CGRectGetMaxY(track.frame) == 58 && [track convertPoint:midpoint toView:slot].x == 120);
     HARNESS_CHECK(fabs(CGRectGetMinX(track.frame) - 36) < 0.001 && fabs(CGRectGetMaxX(track.frame) - 204) < 0.001);
-    pane.center = CGPointMake(140, 34);
-    [sg_durationFollower follow:slot glass:pane];
+    [UIView animateWithDuration:1 animations:^{
+        pane.center = CGPointMake(140, 34);
+        [sg_durationFollower follow:slot glass:pane];
+    }];
     CAFrameRateRange range = sg_durationFollower.link.preferredFrameRateRange;
     float displayRate = MIN(120, window.screen.maximumFramesPerSecond);
     HARNESS_CHECK(sg_durationFollower.link && range.maximum == displayRate && range.preferred == displayRate &&
                   range.minimum == MIN(displayRate, 80));
     [center postNotificationName:UISceneWillDeactivateNotification object:window.windowScene];
     HARNESS_CHECK(!sg_durationFollower.link);
+    [pane.layer removeAnimationForKey:@"position"];
     pane.center = CGPointMake(160, 34);
     [sg_durationFollower follow:slot glass:pane];
     HARNESS_CHECK(!sg_durationFollower.link);
@@ -1268,6 +1611,10 @@ static void checkDurationTracking(UIWindow *window) {
     sg_durationFollower = nil;
     [slot removeFromSuperview];
     [pane removeFromSuperview];
+    for (NSNumber *height in @[@48, @56, @62, @76]) {
+        checkDrawnLine(window, height.doubleValue, NO);
+        checkDrawnLine(window, height.doubleValue, YES);
+    }
 }
 
 static void checkCompactCard(UIWindow *window) {
@@ -1275,9 +1622,8 @@ static void checkCompactCard(UIWindow *window) {
     container.view.frame = CGRectMake(0, 100, 360, 56);
     container.view.traitOverrides.displayScale = 2;
     [window.rootViewController.view addSubview:container.view];
-    UIView *card = [[UIView alloc] initWithFrame:container.view.bounds];
+    UIView *card = attachBarCard(container);
     card.backgroundColor = UIColor.darkGrayColor;
-    [container.view addSubview:card];
     UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(8, 8, 40, 40)];
     cover.layer.cornerRadius = 4;
     [card addSubview:cover];
@@ -1519,6 +1865,16 @@ static void expectShown(NSString *name, UIView *page, NSString *title) {
     sg_checks++;
 }
 
+@interface HarnessBarTitle : UILabel
+@property(nonatomic) NSUInteger reads;
+@end
+@implementation HarnessBarTitle
+- (NSString *)text {
+    ++_reads;
+    return super.text;
+}
+@end
+
 // From a launch with neither title setting on, the title the bar shows follows Translate song titles switched on and off
 // on its row: through the notification the row posts and the bar's own next layout pass (the window's pass here), with
 // nothing placing the bar's text but Spotify's controllers laying out.
@@ -1544,11 +1900,19 @@ static void checkShownTitle(dispatch_block_t next) {
     [window layoutIfNeeded];
     expectShown(@"both settings off", page, @"Echo");
     UIView *replacement = makePage(@"Late arrival", nil, NO, @"Neighbor");
+    UIView *marquee = replacement.subviews.firstObject.subviews.firstObject;
+    [marquee.subviews.firstObject removeFromSuperview];
+    HarnessBarTitle *title = [[HarnessBarTitle alloc] initWithFrame:marquee.bounds];
+    title.text = @"Late arrival";
+    [marquee addSubview:title];
     [bar.view addSubview:replacement];
     [bar.view setNeedsLayout];
     [container.view setNeedsLayout];
     [window layoutIfNeeded];
     expectShown(@"new page in a joint container and child layout", replacement, @"Late arrival");
+    title.reads = 0;
+    SGRNowPlayingBarFollowTabBar();
+    HARNESS_CHECK(title.reads == 1);
     switchTitles(SGKeyLyricsTranslateTitles, YES, ^{
         [window layoutIfNeeded];
         expectShown(@"Translate song titles switched on", page, @"Echo (translated)");
@@ -1774,6 +2138,7 @@ static void checkM8ComponentToggles(void) {
     sg_checks++;
 }
 
+static void finishDisabled(void);
 static void runDisabled(void) {
 
     // The same page laid out again, with the same state and line, is not scanned again; a new line or a new state
@@ -1808,12 +2173,17 @@ static void runDisabled(void) {
     checkInlineArtist();
     checkTextSize();
     checkMarqueeFonts();
-    checkForegroundText();
+    checkForegroundText(^{ finishDisabled(); });
+}
+
+static void finishDisabled(void) {
     checkPagedMarquee(NO);
     checkPagedMarquee(YES);
     checkBarTransitions();
     checkLateBarArtwork();
     checkSwipes();
+    checkRestoredControls();
+    checkTuckedTeardown();
     checkNextButton();
     checkConnectButton();
     checkCapsuleTouches(UIApplication.sharedApplication.delegate.window);

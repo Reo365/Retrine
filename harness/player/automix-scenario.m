@@ -28,6 +28,7 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Redesigned/Player/Player.h"
+#import "Redesigned/Player/PlayerLandscape.h"
 #import "Redesigned/Player/PlayerLyricLine.h"
 #import "Redesigned/Player/PlayerMix.h"
 #import "Redesigned/Player/PlayerQueue.h"
@@ -36,6 +37,7 @@
 #import "Core/SGPrefs.h"
 #import "Core/SGOptionalWork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/ImageFraming/SGImageFraming.h"
 #import "../harness-fail.h"
 #import "../harness-wait.h"
 #define COVER_TRANSITION_ONLY
@@ -680,6 +682,7 @@ static void countLayoutsAndMoves(Class sliderClass) {
 
 extern void (^SGRHarnessMixLookup)(NSString *, void (^)(NSURL *, NSString *));
 extern UIView *SGRHarnessVideoSurface(void);
+extern BOOL HarnessLyricsMoving(void);
 @protocol MixVideoSurface
 - (void)videoSurfaceDidAttachVideo:(id)surface;
 - (void)videoSurfaceDidDetachVideo:(id)surface;
@@ -777,6 +780,135 @@ static void movingArtwork(SPTPlayerTrack *a, SPTPlayerTrack *b, SPTPlayerTrack *
         expect(@"same poster promoted without another fade", fieldViews().count == 1 && fieldViews().firstObject == second &&
                !first.superview && !playerOf(first) && pictureOf(second).alpha == 1 && !pictureOf(second).layer.animationKeys.count &&
                !mixLink && covered() && SGRPlayerCoverList().layer.mask == mask);
+    });
+    __block SGRLandscapeArtworkStyle priorStyle;
+    __block NSNumber *priorLyrics;
+    stepOnFrame(^{
+        priorStyle = SGRLandscapeArtworkStyleNow();
+        priorLyrics = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyLyricsBackground];
+        [NSUserDefaults.standardUserDefaults setInteger:SGRLyricsBackgroundAnimated forKey:SGRKeyLyricsBackground];
+    });
+    void (^rotationCheck)(NSString *, BOOL) = ^(NSString *label, BOOL ok) {
+        if (!ok) {
+            UIImage *poster = nil;
+            NSURL *file = SGRPlayerMotionClip(&poster);
+            UIWindow *window = SGRPlayerField().window;
+            NSLog(@"[harness] %@: owns=%d opaque=%d coverClip=%d link=%@ A.parent=%@ A.player=%@ A.rate=%g "
+                  @"views=%lu firstIsB=%d B.parent=%@ B.player=%@ B.rate=%g B.looper=%@ B.file=%@ B.alpha=%g "
+                  @"shared=%@ matchesB=%d poster=%@",
+                  label, SGRPlayerLandscapeOwns(window), SGRPlayerLandscapeCovers(window), SGRLandscapeCoverUsesClip(),
+                  mixLink, first.superview, playerOf(first), playerOf(first).rate, (unsigned long)fieldViews().count,
+                  fieldViews().firstObject == second, second.superview, playerOf(second), playerOf(second).rate,
+                  [second valueForKey:@"_looper"], [second valueForKey:@"_file"], pictureOf(second).alpha,
+                  file.lastPathComponent, [file isEqual:square], poster);
+        }
+        expect(label, ok);
+    };
+    BOOL (^posterOnly)(void) = ^BOOL {
+        return !first.superview && !playerOf(first) && fieldViews().count == 1 &&
+            fieldViews().firstObject == second && !playerOf(second) && ![second valueForKey:@"_looper"] &&
+            ![second valueForKey:@"_file"];
+    };
+    for (NSNumber *withClip in @[@YES, @NO]) {
+        __block AVQueuePlayer *outgoing;
+        stepOnFrame(^{
+            SGRSetLandscapeArtworkStyle(withClip.boolValue ? SGRLandscapeArtworkFill : SGRLandscapeArtworkNone);
+            begin(tall, square, YES);
+        });
+        readyField();
+        stepOnFrame(^{
+            outgoing = playerOf(first);
+            SGRPlayerShowLandscape(YES);
+            UIImage *poster = nil;
+            NSURL *file = SGRPlayerMotionClip(&poster);
+            rotationCheck(@"presentation releases the blend and holds A before opacity",
+                          SGRPlayerLandscapeOwns(SGRPlayerField().window) && !SGRPlayerLandscapeCovers(SGRPlayerField().window) &&
+                          outgoing && playerOf(first) == outgoing && !outgoing.rate && !second.superview &&
+                          (withClip.boolValue ? [file isEqual:tall] && poster : !file && !poster));
+            if (!withClip.boolValue) SGRPlayerShowLandscape(NO);
+        });
+        if (withClip.boolValue) {
+            stepUntil(@"landscape over outgoing A", ^BOOL { return SGRPlayerLandscapeCovers(SGRPlayerField().window); }, ^{
+                rotationCheck(@"opaque landscape holds A without a mix clock", !mixLink && !second.superview &&
+                              playerOf(first) == outgoing && !outgoing.rate);
+                SGRPlayerShowLandscape(NO);
+            });
+        }
+        stepUntil(@"A resumed after landscape dismissal", ^BOOL {
+            UIWindow *window = SGRPlayerField().window;
+            return window.isKeyWindow && UIInterfaceOrientationIsPortrait(window.windowScene.interfaceOrientation) &&
+                !window.rootViewController.transitionCoordinator && outgoing.rate > 0;
+        }, ^{
+            rotationCheck(@"dismissal restores A and its selected file", !SGRPlayerLandscapeOwns(SGRPlayerField().window) &&
+                          playerOf(first) == outgoing && [SGRPlayerMotionClip(NULL) isEqual:tall]);
+        });
+    }
+    for (NSNumber *openLyrics in @[@NO, @YES])
+    for (NSNumber *withClip in @[@YES, @NO]) {
+        stepOnFrame(^{
+            SGRSetLandscapeArtworkStyle(withClip.boolValue ? SGRLandscapeArtworkFill : SGRLandscapeArtworkNone);
+            begin(tall, square, YES);
+        });
+        readyField();
+        stepOnFrame(^{
+            report(a, 14, 14, @[b], NO, kPlaylist);
+            report(b, 0.5, 16, @[], NO, kPlaylist);
+            SGRHarnessSetTransition(nil);
+            expect(@"B blending before rotation", mixLink && pictureOf(second).alpha == 0.15625);
+            SGRPlayerShowLandscape(YES);
+            rotationCheck(@"presentation promotes B before opacity without a decoder",
+                          SGRPlayerLandscapeOwns(SGRPlayerField().window) && !SGRPlayerLandscapeCovers(SGRPlayerField().window) &&
+                          posterOnly() && pictureOf(second).alpha == 1);
+        });
+        stepUntil(@"landscape over incoming B", ^BOOL { return SGRPlayerLandscapeCovers(SGRPlayerField().window); }, ^{
+            UIImage *poster = nil;
+            NSURL *file = SGRPlayerMotionClip(&poster);
+            rotationCheck(withClip.boolValue ? @"landscape shares B's clip and poster" : @"artwork off shares no clip",
+                          withClip.boolValue ? [file isEqual:square] && poster != nil : !file && !poster);
+            rotationCheck(@"covered B stays a poster without playback or frame measurement", !mixLink && posterOnly());
+        });
+        if (openLyrics.boolValue) {
+            __block AVQueuePlayer *lyricsPlayer;
+            __block UIView *landscapeCover;
+            stepUntil(@"lyrics available over B", ^BOOL { return SGRPlayerLyricsAvailable(); }, ^{
+                SGRPlayerToggleLyrics();
+            });
+            stepUntil(@"B playing in animated landscape lyrics", ^BOOL {
+                return SGRLandscapeLyricsField().window && !HarnessLyricsMoving() &&
+                    second.superview == SGRLandscapeLyricsField() && playerOf(second).timeControlStatus == AVPlayerTimeControlStatusPlaying;
+            }, ^{
+                lyricsPlayer = playerOf(second);
+                landscapeCover = [second.window.rootViewController valueForKey:@"_cover"];
+                rotationCheck(@"lyrics play B without the landscape cover decoder", SGRPlayerLandscapeCovers(SGRPlayerField().window) &&
+                       [SGRPlayerMotionClip(NULL) isEqual:square] && !playerOf(landscapeCover) && !mixLink);
+                SGRPlayerToggleLyrics();
+            });
+            stepUntil(@"B returned to landscape controls", ^BOOL {
+                return !SGRPlayerPageOpen() && !HarnessLyricsMoving() && !SGRLandscapeLyricsField() &&
+                    (withClip.boolValue ? playerOf(landscapeCover).timeControlStatus == AVPlayerTimeControlStatusPlaying :
+                     landscapeCover.hidden && !playerOf(landscapeCover));
+            }, ^{
+                rotationCheck(@"covered B pauses when landscape lyrics close", SGRPlayerLandscapeCovers(SGRPlayerField().window) &&
+                       fieldViews().firstObject == second && playerOf(second) == lyricsPlayer && !lyricsPlayer.rate &&
+                       (!withClip.boolValue || [[landscapeCover valueForKey:@"_file"] isEqual:square]));
+                if (!withClip.boolValue) {
+                    UIImage *poster = nil;
+                    rotationCheck(@"artwork off stops sharing B after lyrics close", !SGRPlayerMotionClip(&poster) && !poster);
+                }
+            });
+        }
+        stepOnFrame(^{
+            SGRPlayerShowLandscape(NO);
+            rotationCheck(@"reveal starts B on its opaque poster", fieldViews().firstObject == second && covered() &&
+                   pictureOf(second).alpha == 1 && playerOf(second) && [SGRPlayerMotionClip(NULL) isEqual:square]);
+        });
+        stepUntil(@"B playing again in portrait", ^BOOL {
+            return SGRPlayerField().window.isKeyWindow && playerOf(second).rate > 0;
+        }, ^{ expect(@"B alone after rotation", !mixLink && fieldViews().count == 1); });
+    }
+    stepOnFrame(^{
+        SGRSetLandscapeArtworkStyle(priorStyle);
+        [NSUserDefaults.standardUserDefaults setObject:priorLyrics forKey:SGRKeyLyricsBackground];
         begin(nil, tall, YES);
     });
     readyField();
@@ -789,12 +921,23 @@ static void movingArtwork(SPTPlayerTrack *a, SPTPlayerTrack *b, SPTPlayerTrack *
         report(b, 2, 16, @[], NO, kPlaylist);
         SGRHarnessSetTransition(nil);
     });
+    void (^checkFramedStill)(void) = ^{
+        CALayer *still = [second valueForKey:@"_still"];
+        HARNESS_CHECK(still.contents);
+        UIImage *image = [UIImage imageWithCGImage:(__bridge CGImageRef)still.contents];
+        CGFloat edge[3], inside[3];
+        imageColorAt(image, CGPointMake(30,150), edge);
+        imageColorAt(image, CGPointMake(90,150), inside);
+        HARNESS_CHECK(edge[1] > 0.2 && edge[1] < 0.8 && inside[1] > 0.9);
+    };
     stepOnFrame(^{
         expect(@"late switch starts the same B in place", fieldViews().firstObject == second && playerOf(second) && !mixLink);
+        HARNESS_CHECK(SGImageFramingSave(SGImageFramingAlbum, SGTrackAlbumURI(b), (SGImageFraming){0.5,0.5,0.5}));
         begin(tall, nil, YES);
     });
     readyField();
     stepOnFrame(^{
+        checkFramedStill();
         report(a, 15, 16, @[b], NO, kPlaylist);
         report(b, 1, 16, @[], NO, kPlaylist);
         setOption(SGKeyAutoMixArtwork, NO);
@@ -803,6 +946,8 @@ static void movingArtwork(SPTPlayerTrack *a, SPTPlayerTrack *b, SPTPlayerTrack *
         expect(@"confirmed miss and cancellation after switch finish to the still", fieldViews().firstObject == second &&
                !first.superview && !playerOf(second) && ![[second valueForKey:@"_scrim"] isHidden] &&
                pictureOf(second).alpha == 1 && covered() && SGRPlayerCoverList().layer.mask == mask && !mixLink);
+        checkFramedStill();
+        SGImageFramingClear(SGImageFramingAlbum, @[SGTrackAlbumURI(b)]);
         setOption(SGKeyAutoMixArtwork, YES);
         begin(tall, square, YES);
     });
@@ -1786,7 +1931,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         sg_arrivalTime = 0;
     });
 
-    __block BOOL animationFinished;
+    __block BOOL animationFinished = NO;
     stepOnFrame(^{ sg_arrivalTime = 1000; watchA(blend(), 15,16); });
     stepUntil(@"lease before the animated reload", ^BOOL { return !!stage(); }, ^{
         report(b, 1,16,@[c],NO,kPlaylist);
@@ -1798,8 +1943,9 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
     });
     stepOnFrame(^{
         UICollectionViewCell *incoming = cellAt(0);
-        HARNESS_CHECK([incoming valueForKey:@"currentTrack"] == b && !animationFinished &&
-                      fabs(CGRectGetMidX(incoming.frame) - CGRectGetMidX(pager.bounds)) < 1);
+        HARNESS_CHECK([incoming valueForKey:@"currentTrack"] == b);
+        HARNESS_CHECK(!animationFinished);
+        HARNESS_CHECK(fabs(CGRectGetMidX(incoming.frame) - CGRectGetMidX(pager.bounds)) < 1);
         report(b, 2,16,@[c],NO,kPlaylist);
     });
     stepOnFrame(^{
@@ -3434,6 +3580,24 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         return stage() != nil && cover.hidden;
     }, ^{
         check(A, @"reactivation resolves live transition on first reveal", stage() != nil && cover.hidden, coverState());
+        SGRPlayerShowLandscape(YES);
+    });
+    stepUntil(@"landscape obscures the portrait mix", ^BOOL { return SGRPlayerLandscapeCovers(window); }, ^{
+        check(A, @"opaque landscape returns the leased cover", SGRPlayerIsVisible() && coverBack(), coverState());
+        shotsBeforeReload = SGRHarnessSnapshots();
+        playA(9, 16);
+        SGRPlayerMixCoverLaidOut();
+        playA(14.5, 16);
+    });
+    stepOnFrame(^{
+        check(A, @"covered portrait cut takes no snapshot", SGRPlayerLandscapeCovers(window) && coverBack() &&
+              SGRHarnessSnapshots() == shotsBeforeReload, coverState());
+        SGRPlayerShowLandscape(NO);
+        check(A, @"native sleeve visible at the start of reveal", !SGRPlayerLandscapeCovers(window) && coverBack(), coverState());
+    });
+    stepUntil(@"portrait cut resumes without another report", ^BOOL {
+        return window.isKeyWindow && stage() && cover.hidden;
+    }, ^{
         playA(9, 16);
     });
     stepOnFrame(^{ [b setValue:@"expected-b" forKey:@"UID"]; });

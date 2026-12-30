@@ -18,7 +18,6 @@ void SGRRefreshSearchField(void);
 static inline void SGRPlayTabSelection(void) {
     if (SGEnabled(SGRKeyNavbarHaptics)) SGPlayFeedback(SGFeedbackGrab);
 }
-#define SGRKeyNavbarKeyboard @"spotifyglass.redesign.navbar.searchKeyboard"
 #define SGRKeyNavbarBlur @"spotifyglass.redesign.navbar.blurPercent"
 #define SGRKeyNavbarStrength @"spotifyglass.redesign.navbar.fadePercent"
 #define SGRKeyNavbarRange @"spotifyglass.redesign.navbar.fadeAbovePt"
@@ -56,8 +55,6 @@ extern NSNotificationName const SGRNavbarStockDidChange;
 // reads as Navbar.x last saw it this run: the name changes with the app's language, the page does not. Main thread only.
 // The setter takes them from any thread, as Spotify reads its list on a thread of its choosing: on the main queue it
 // keeps them and lays the bar out again (SGRRefreshTabBar) when they differ from those kept.
-NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void);
-NSString *SGRNavbarStockPage(NSString *title);
 void SGRSetNavbarStockURIs(NSDictionary<NSString *, NSString *> *urisByTitle);
 // What a tab of the mod's own opens: its URI as typed or pasted, share links made spotify: URIs, and
 // the URIs of presets that never opened (spotify:collection:playlists, up to 0.20) moved to the ones
@@ -95,7 +92,6 @@ NSArray *SGRSystemTabGroups(NSArray *visible);
 void SGRRefreshSystemTabBar(void);
 UIImage *SGRSystemTabGlyph(NSString *title, BOOL active);
 UIControl *SGRNavbarLinkControl(NSDictionary *entry);
-void SGRActivateSearch(UIWindow *window);
 void SGRWatchTabReturnToTop(UIViewController *page);
 // The tabs the bar shows, as the shared pages list them (Shared/Navigation/BarTabs.h). The Radio tab is not among them:
 // it opens over the page.

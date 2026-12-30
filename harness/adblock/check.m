@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-BOOL SGHidden(NSString *key) {
+BOOL SGEnabled(NSString *key) {
     const char *value = getenv([key isEqualToString:SGKeyHideAds] ? "HIDE_ADS" : "HIDE_UPSELLS");
-    return value && strcmp(value, "1") == 0;
+    return !value || strcmp(value, "1") == 0;
 }
 void SGRequireClasses(NSArray<NSString *> *names) {}
 void SGAdBlockCountOne(NSString *label) {}
@@ -30,8 +30,8 @@ static void check(id actual, id expected, NSString *label) {
 
 int main(void) {
     @autoreleasepool {
-        BOOL hideAds = SGHidden(SGKeyHideAds);
-        BOOL hideUpsells = SGHidden(SGKeyHideUpsells);
+        BOOL hideAds = SGEnabled(SGKeyHideAds);
+        BOOL hideUpsells = SGEnabled(SGKeyHideUpsells);
         printf("Hide ads=%d, Hide upsells=%d\n", hideAds, hideUpsells);
         HUBViewModelBuilderImplementation *builder = [HUBViewModelBuilderImplementation new];
         NSDictionary *ordinary = @{@"id": @"playlist", @"title": @"Marquee sponsored promoted favorites"};

@@ -334,6 +334,11 @@
 "folderphoto.remove" = "Удалить фото";
 "folderphoto.replace" = "Заменить фото";
 "folderphoto.title" = "Фото папки";
+"framing.adjust" = "Настроить положение и обрезку…";
+"framing.failed" = "Не удалось сохранить обрезку.";
+"framing.fit" = "Вписать";
+"framing.hint" = "Перетаскивайте изображение для перемещения. Сводите и разводите пальцы для изменения масштаба. Двойное касание увеличивает изображение или сбрасывает настройки.";
+"framing.zoom" = "Масштаб";
 "home.welcome.afternoon" = "Добрый день";
 "home.welcome.back" = "С возвращением";
 "home.welcome.evening" = "Добрый вечер";
@@ -994,6 +999,8 @@
 "settings.album.hide.related_videos.title" = "Похожие клипы";
 "settings.album.hide.you_might_like.title" = "Вам также может понравиться";
 "settings.album.hide_track_artists.title" = "Повторяющиеся исполнители треков";
+"settings.album.neutral_playing_track.subtitle" = "Выделяет строку текущего трека без цвета акцента и индикатора воспроизведения";
+"settings.album.neutral_playing_track.title" = "Нейтральный текущий трек";
 "settings.album.notes.off" = "Выкл.";
 "settings.album.notes.open" = "Читать полную заметку об альбоме";
 "settings.album.notes.title" = "Заметки об альбоме";
@@ -1028,10 +1035,13 @@
 "settings.album.title" = "Альбомы";
 "settings.album.track_numbers" = "Номера треков";
 "album.search" = "Название трека или исполнитель";
+"album.search.downloaded" = "Скачано";
 "album.search.like" = "Добавить в любимые треки";
 "album.search.menu_failed" = "Не удалось открыть меню трека. Нажмите ⋯ рядом с треком в альбоме.";
 "album.search.order" = "Порядок треков";
+"album.search.saved" = "Сохранено в медиатеке";
 "settings.album.search" = "Потяните вниз для поиска треков";
+"settings.album.search_badges" = "Отмечать скачанные и сохранённые треки в поиске";
 "settings.album.search_button" = "Показывать кнопку поиска";
 "settings.album.search_hint" = "Потяните вниз в начале альбома или мини-альбома, чтобы найти трек по названию или имени исполнителя, в том числе приглашённого.";
 "settings.album.tracks.header" = "Треки";
@@ -1212,6 +1222,7 @@
 "settings.artist.disc.mixtape" = "Микстейп";
 "settings.artist.disc.mixtapes" = "Микстейпы";
 "settings.artist.disc.partial" = "Поиск выполнен только по части треков и совместных работ.";
+"settings.artist.disc.reorder" = "Изменить порядок";
 "settings.artist.disc.reset" = "Сбросить данные релиза";
 "settings.artist.disc.reset_order" = "Сбросить порядок релизов исполнителя";
 "settings.artist.disc.select_releases" = "Выбрать релизы";
@@ -1324,6 +1335,8 @@
 "settings.artist.releases.compact" = "Компактный";
 "settings.artist.releases.details" = "Сведения о релизе";
 "settings.artist.releases.both" = "Дата и тип";
+"settings.artist.releases.scope" = "Только для полной дискографии и раздела «Участвует в». В профиле исполнителя по-прежнему видна дата релиза.";
+"settings.artist.releases.type_year" = "Тип • Год";
 "settings.artist.releases.latest" = "Новые релизы";
 "settings.artist.share_in_header.title" = "Кнопка «Поделиться» в шапке";
 "settings.artist.spotify_own.header" = "Из Spotify";
@@ -3164,6 +3177,7 @@
 "settings.mod.backup.import_confirm.alert.message" = "Ваши настройки будут заменены параметрами из файла, экспортированного из версии %@. Отсутствующие в нём пункты сбросятся по умолчанию, кроме аудиопресетов: пресеты из файла добавятся (заменяя одноимённые), а ваши останутся. Spotify перезапустится.";
 "settings.mod.backup.import_confirm.alert.title" = "Импортировать настройки?";
 "settings.mod.backup.invalid_file.alert.message" = "Выберите файл, созданный через «Экспортировать настройки».";
+"settings.mod.backup.too_large" = "Размер резервной копии превышает лимит импорта в 5 МиБ.";
 "settings.mod.backup.invalid_file.alert.title" = "Не является файлом настроек";
 "settings.mod.export_settings.title" = "Экспортировать настройки";
 "settings.mod.import_settings.title" = "Импортировать настройки";
@@ -3342,7 +3356,7 @@
 "settings.nowplayingbar.two_lines_info.title" = "Две строки информации о треке";
 "settings.nowplayingbar.video_miniplayer.title" = "Видео в мини-плеере";
 
-"settings.onboarding.ads.note" = "Три переключателя из раздела «Premium, реклама и конфиденциальность», применяются после перезапуска; если выкл., всё остаётся как есть. «Подмена Premium» не тестировалась и может привести к принудительному выходу из аккаунта; аккаунту с Premium она ничего не даёт. Офлайн, качество звука и сеансы контролируются сервером.";
+"settings.onboarding.ads.note" = "Если изменить этот параметр, после перезапуска все три переключателя в разделе «Premium, реклама и конфиденциальность» включатся или выключатся. «Подмена Premium» не тестировалась и может привести к принудительному выходу из аккаунта; аккаунту с Premium она ничего не даёт. Офлайн, качество звука и сеансы контролируются сервером.";
 "settings.onboarding.ads.title" = "Без рекламы";
 "settings.onboarding.look.heading" = "Выберите оформление.";
 "settings.onboarding.look.native" = "Нативный";
@@ -4910,7 +4924,6 @@
 "settings.tabbar.range" = "Высота над панелью";
 "settings.tabbar.reset_backdrop" = "Сбросить размытие и затемнение";
 "settings.tabbar.haptics" = "Вибрация при смене вкладки";
-"settings.tabbar.keyboard" = "Открывать клавиатуру при переходе в поиск";
 "settings.tabbar.fallback" = "Нет видимых вкладок. На панели показываются доступные стандартные вкладки, пока вы не включите хотя бы одну.";
 "settings.tabbar.intro" = "Перетащите для изменения порядка, нажмите для показа или скрытия.";
 "settings.tabbar.item.hidden.a11y" = "Скрыто";
@@ -5679,14 +5692,14 @@
 "sponsorblock.vote_unknown_note" = "Неизвестно, дошёл ли голос.";
 
 "settings.mod.update.show_betas" = "Показывать бета-версии";
-"update.ota.consent" = "Для локальной установки требуется доверенный корневой сертификат. Сохранение профиля создаёт на этом устройстве сертификат для локального HTTPS. Полное доверие влияет на всё устройство. Продолжайте только если понимаете это изменение. Чтобы пропустить настройку, поделитесь подписанным IPA.";
-"update.ota.guide" = "Сохраните в Файлы и откройте профиль там. В Настройки → Основные → VPN и управление устройством установите только «%@». В Основные → Об этом устройстве → Доверие сертификатам включите полное доверие для этого имени. Вернитесь сюда и проверьте доверие. Удалите профиль, когда он больше не нужен.";
-"update.ota.install" = "Проверить доверие и запросить установку";
+"update.ota.certificate" = "Не удалось загрузить или проверить сертификат для установки. Проверьте подключение к интернету и повторите попытку или поделитесь подписанным IPA.";
+"update.ota.checking" = "Проверка подключения для локальной установки…";
+"update.ota.install" = "Установить на этом устройстве";
 "update.ota.ready" = "IPA подписан. Запросите установку через временный HTTPS-сервер на этом устройстве или поделитесь файлом.";
 "update.ota.requested" = "Запрос отправлен, не подтверждён. Не закрывайте этот экран во время передачи. Проверьте установку на экране «Домой». «Готово» останавливает локальную раздачу.";
-"update.ota.setup" = "Сохранить профиль доверия";
 "update.ota.share" = "Поделиться подписанным IPA";
 "update.ota.unavailable" = "Локальная установка недоступна или срок запроса истёк. Проверьте экран «Домой» перед повтором или поделитесь подписанным IPA.";
+"update.ota.unreachable" = "Не удалось установить защищённое соединение с local.retrine.app на этом устройстве. Попробуйте другую сеть или проверьте фильтры DNS. Вы также можете поделиться подписанным IPA.";
 "updater.add" = "Добавить сертификат";
 "updater.adhoc" = "Ad Hoc";
 "updater.beta" = "Бета";

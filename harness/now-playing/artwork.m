@@ -538,7 +538,11 @@ static BOOL SGRPlayerStillOn(void) { return NO; }
 static BOOL SGRPlayerIsVisible(void) { return YES; }
 static BOOL seen(UIView *field) { return field == lyricsField; }
 static BOOL sg_inactive;
-static BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
+static BOOL SGRPlayerLandscapeOwns(UIWindow *window) { return NO; }
+static BOOL SGRLandscapeCoverUsesClip(void) { return NO; }
+enum { SGRLyricsBackgroundAnimated = 1 };
+static NSInteger SGRActiveLyricsBackground(void) { return 0; }
+static UIView *SGRLandscapeLyricsField(void) { return nil; }
 static BOOL SGRSceneBackgrounded(UIWindow *window) { return NO; }
 #include "player-motion-visible.inc"
 
@@ -643,6 +647,12 @@ static void finishCover(NSString *key, UIImage *image) {
     if (!await(^BOOL { return [coverCompletions[url] unsignedIntegerValue] > before; }))
         HARNESS_FAIL(@"URLSession did not finish delivering cover %@", key);
 }
+void harnessActivityCover(NSString *key, UIImage *image) {
+    SPTPlayerState *snapshot = harnessState([@"spotify:track:" stringByAppendingString:key], @"Artwork Song D");
+    harnessMetadata(@{@"image_xlarge_url": coverURL(key)});
+    harnessReportState(SGPlayerInstance(), snapshot);
+    finishCover(key, image);
+}
 static UIImage *preview(id art) {
     Preview block = objc_getAssociatedObject(art, &previewKey);
     __block UIImage *result;
@@ -726,8 +736,10 @@ static void movingPreviewChecks(NSURL *file) {
     [prefs setVolatileDomain:@{SGKeyLockScreenKeepWidgetCover: @YES} forName:NSArgumentDomain];
     harnessPlaying = YES;
     harnessExtrasNow += 30;
+    SGKaraokeLine *advanceLine = lineOf(@"Advance", 10000, 16000);
+    advanceLine.backing = lineOf(@"Backing", 15000, 19000);
     track(@"motion-widget", SGLockArtworkMotionLyrics, file,
-          @[lineOf(@"Start", 0, 9000), lineOf(@"Advance", 10000, 19000), lineOf(@"Following", 50000, 59000),
+          @[lineOf(@"Start", 0, 9000), advanceLine, lineOf(@"Following", 50000, 59000),
             lineOf(@"Skipped", 60000, 69000), lineOf(@"Held seek", 70000, 79000), lineOf(@"Latest", 80000, 89000)]);
     HARNESS_AWAIT([name(artwork()) containsString:file.lastPathComponent]);
     harnessEvictPreviews();
@@ -748,6 +760,9 @@ static void movingPreviewChecks(NSURL *file) {
           @"the next line answers synchronously after eviction without changing the widget cover");
     harnessEvictPreviews();
     id advance = artwork();
+    position = 21500;
+    report();
+    check(artwork() == advance, @"motion keeps the lead through its backing grace interval");
     position = 24000;
     report();
     check(artwork() != advance && synchronousMotionPreview() && harnessSystem()[MPMediaItemPropertyArtwork] == native,
@@ -916,6 +931,17 @@ static void playerDeadlines(void) {
     }
     check(harnessArtArms == artArms && (!getenv("LSL") || harnessRowArms == rowArms),
           @"ordinary periodic playback reports do not re-arm row or artwork timers");
+    harnessRate = 0;
+    reportOnly();
+    check(!harnessArmedArt || dispatch_source_testcancel(harnessArmedArt), @"zero speed without pause disarms artwork");
+    harnessExtrasNow += 0.01;
+    reportOnly();
+    check(harnessArtArms == artArms, @"stationary reports do not restart the artwork clock");
+    harnessRate = 1;
+    reportOnly();
+    check(harnessArtArms == artArms + 1 && harnessArtDelay == (int64_t)(15.001 * NSEC_PER_SEC),
+          @"a 10 ms stall resumes the artwork deadline from the frozen position");
+    rowArms = harnessRowArms; artArms = harnessArtArms;
     position = 5150; // +150 ms small forward seek
     reportOnly();
     check(harnessArtArms == artArms + 1 && (!getenv("LSL") || harnessRowArms == rowArms + 1),
@@ -2010,13 +2036,51 @@ static NSUInteger metadataReadsDuring(void (^work)(void)) {
     return metadataReads;
 }
 
-static NSUInteger presentationMetadataReads(void) {
+static NSUInteger reportMetadataReads(NSString *observerClass) {
     id<SGPlayerStateObserver> presentation = nil;
     for (id<SGPlayerStateObserver> observer in observers.allObjects) {
-        if ([observer isKindOfClass:NSClassFromString(@"SGLockMotionPresentation")]) presentation = observer;
+        if ([observer isKindOfClass:NSClassFromString(observerClass)]) presentation = observer;
     }
-    if (!presentation) HARNESS_FAIL(@"the lock motion presentation observes the player");
+    if (!presentation) HARNESS_FAIL(@"%@ observes the player", observerClass);
     return metadataReadsDuring(^{ [presentation playerStateDidReport:state]; });
+}
+
+static void lyricCoverReportChecks(void) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSDictionary *original = [prefs volatileDomainForName:NSArgumentDomain];
+    harnessPlaying = YES;
+    harnessExtrasNow = 1000;
+    nativeInfo(nil);
+    track(@"late-lines", SGLockArtworkLyrics, nil, nil);
+    harnessMetadata(@{@"image_xlarge_url": coverURL(@"late-lines")});
+    check(reportMetadataReads(@"SGLyricsArtwork") == 0, @"missing lyrics ignore cover-only reports");
+    SGKaraokeLine *plain = lineOf(@"Plain", 0, 0);
+    plain.timing = SGKaraokeTimingNone;
+    harnessLines(@[plain]);
+    reportOnly();
+    check(reportMetadataReads(@"SGLyricsArtwork") == 0, @"untimed lyrics ignore cover-only reports");
+    NSArray *lines = @[lineOf(@"Timed", 0, 20000)];
+    harnessLines(lines);
+    reportOnly();
+    finishCover(@"late-lines", red);
+    check(artwork() && harnessArmedArt, @"a report with late timed lyrics offers artwork and arms the next boundary");
+
+    choose(SGLockArtworkOff);
+    [prefs setVolatileDomain:@{SGKeyLockScreenLyricsStyle: @(SGLyricsClipChat)} forName:NSArgumentDomain];
+    track(@"chat-report", SGLockArtworkLyrics, nil, lines);
+    harnessMetadata(@{@"image_xlarge_url": coverURL(@"chat-report")});
+    extern NSUInteger harnessArtArms;
+    NSUInteger arms = harnessArtArms;
+    check(reportMetadataReads(@"SGLyricsArtwork") == 0 && harnessArtArms == arms && harnessArmedArt,
+          @"Chat ignores the unused cover without moving its deadline");
+    background(@{@"darkness": @0});
+    finishCover(@"chat-report", blue);
+    check(await(^BOOL { return artwork() && sameImage(preview(artwork()), blue); }),
+          @"leaving Chat picks up the current metadata cover");
+    choose(SGLockArtworkOff);
+    [prefs setVolatileDomain:original forName:NSArgumentDomain];
+    harnessPlaying = NO;
+    harnessExtrasNow = 0;
 }
 
 static void inactiveMotionMetadataChecks(void) {
@@ -2026,9 +2090,9 @@ static void inactiveMotionMetadataChecks(void) {
     nativeInfo(nil);
     track(@"inactive-motion-metadata", SGLockArtworkOff, nil, @[]);
     harnessMetadata(@{@"album_title": @"Inactive"});
-    check(presentationMetadataReads() == 0, @"Off: a same-track report does not read track metadata for motion");
+    check(reportMetadataReads(@"SGLockMotionPresentation") == 0, @"Off: a same-track report does not read track metadata for motion");
     choose(SGLockArtworkLyrics);
-    check(presentationMetadataReads() == 0, @"Lyrics: a same-track report does not read track metadata for motion");
+    check(reportMetadataReads(@"SGLockMotionPresentation") == 0, @"Lyrics: a same-track report does not read track metadata for motion");
 
     choose(SGLockArtworkOff);
     harnessMetadata(@{});
@@ -2037,8 +2101,8 @@ static void inactiveMotionMetadataChecks(void) {
     choose(SGLockArtworkEverySong);
     check(heldLookupCallbacks.count == 1, @"Every song: the same-track motion lookup is held");
     harnessMetadata(@{@"image_xlarge_url": coverURL(@"inactive-motion-late")});
-    check(presentationMetadataReads() == 1, @"Every song: a paused report with a late picture reads track metadata once");
-    check(presentationMetadataReads() == 0, @"Every song: once the track names its picture, later reports do not read it again");
+    check(reportMetadataReads(@"SGLockMotionPresentation") == 1, @"Every song: a paused report with a late picture reads track metadata once");
+    check(reportMetadataReads(@"SGLockMotionPresentation") == 0, @"Every song: once the track names its picture, later reports do not read it again");
     harnessHoldLookup = NO;
     finishHeldLookup();
     coverMetadata(@"inactive-motion-late");
@@ -2797,6 +2861,32 @@ void artworkChecks(void) {
           @"clearing moving lyrics artwork reads no track metadata");
     HARNESS_AWAIT(artwork() && ![name(artwork()) containsString:file.lastPathComponent]);
 
+    NSMutableArray *budgetLines = [NSMutableArray array];
+    for (NSInteger i = 0; i < 12; i++) [budgetLines addObject:lineOf(@(i).stringValue, i * 1000, i * 1000 + 900)];
+    track(@"movie-budget", SGLockArtworkLyrics, nil, budgetLines);
+    NSURL *firstMovie = video(artwork());
+    NSURL *movies = firstMovie.URLByDeletingLastPathComponent;
+    NSURL *latest = nil;
+    for (NSInteger i = 1; i < 11; i++) {
+        position = i * 1000;
+        report();
+        latest = video(artwork());
+    }
+    NSFileManager *movieManager = NSFileManager.defaultManager;
+    position = 11000;
+    report();
+    check(video(artwork()) && ![movieManager fileExistsAtPath:firstMovie.path] &&
+          [movieManager fileExistsAtPath:latest.path], @"same-track movies retire old lines and retain recent ones");
+    NSURL *oversized = [movies URLByAppendingPathComponent:@"obsolete.mp4"];
+    HARNESS_CHECK([movieManager createFileAtPath:oversized.path contents:nil attributes:nil]);
+    NSFileHandle *large = [NSFileHandle fileHandleForWritingToURL:oversized error:nil];
+    HARNESS_CHECK([large truncateAtOffset:31000000 error:nil] && [large closeAndReturnError:nil]);
+    position = 0;
+    report();
+    NSURL *repeated = video(artwork());
+    check([repeated isEqual:firstMovie] && [NSData dataWithContentsOfURL:repeated].length &&
+          ![movieManager fileExistsAtPath:oversized.path], @"byte pressure trims obsolete variants without losing the current handoff");
+
     NSArray *seekLines = @[lineOf(@"Held", 0, 900), lineOf(@"Passed", 1000, 1900),
         lineOf(@"Obsolete", 2000, 2900), lineOf(@"Demand", 3000, 3900), lineOf(@"Wanted", 4000, 4900)];
     track(@"prefetch-seek", SGLockArtworkLyrics, nil, seekLines);
@@ -3270,4 +3360,5 @@ void artworkChecks(void) {
     interleavedMode();
     playerDeadlines();
     failedLookup();
+    lyricCoverReportChecks();
 }

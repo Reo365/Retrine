@@ -106,7 +106,7 @@ static UIView *surfaceIn(UIView *tile, UIView *fill) {
         objc_setAssociatedObject(surface, &kPaneKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGRHomeCinemaPanel(tile, surface, SGRHomeTileRadius, nil);
     } else {
-        if (SGRHomeShortcutGlass()) glaze(tile, surface);
+        if (SGRHomeShortcutGlass() && !SGRLookNow()) glaze(tile, surface);
         if (SGRHomeCinema()) SGRHomeCinemaClear(tile);
     }
     return surface;
@@ -318,17 +318,24 @@ static void tint(UIView *tile, UIView *surface, UIColor *color, BOOL animated) {
     SGRAnimate(SGRMotionFade, ^{ surface.backgroundColor = color; }, nil);
 }
 
+static void clearTileArtwork(UIView *tile) {
+    objc_setAssociatedObject(tile, &kShownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIImageView *poster = objc_getAssociatedObject(tile, &kPosterKey);
+    poster.image = nil;
+    if (SGRHomeCinema()) SGRHomeCinemaClear(tile);
+}
+
 static void refresh(UIView *tile) {
     SGRTileParts *parts = partsOf(tile);
     UIImageView *cover = parts.cover;
     UIView *square = parts.square;
     if (!cover || !square) {
-        if (SGRHomeCinema()) SGRHomeCinemaClear(tile);
+        clearTileArtwork(tile);
         return;
     }
     BOOL poster = SGRHomeShowcase() && tile.bounds.size.height >= 90 && tile.bounds.size.width >= 60;
     if (!poster && (square.bounds.size.width < 20 || tile.bounds.size.width <= square.bounds.size.width)) {
-        if (SGRHomeCinema()) SGRHomeCinemaClear(tile);
+        clearTileArtwork(tile);
         return;
     }
     UIView *surface = surfaceIn(tile, parts.fill);
@@ -401,7 +408,7 @@ void SGRHomeStyleTile(UIView *tile) {
     CFTimeInterval began = SGRHomeProbeBegin();
     UIImageView *cover = partsOf(tile).cover;
     if (!cover) {
-        if (SGRHomeCinema()) SGRHomeCinemaClear(tile);
+        clearTileArtwork(tile);
         return;
     }
     NSObject *ownership = objc_getAssociatedObject(tile, &kOwnershipKey);

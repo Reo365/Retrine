@@ -7,6 +7,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
 #import "Redesigned/Player/Player.h"
+#import "Redesigned/Player/SGRSpectrum.h"
 #import "Redesigned/Player/PlayerLyricLine.h"
 #import "Redesigned/Lyrics/SGRKaraokeInternal.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -121,6 +122,7 @@ BOOL SGRPlayerLyricsNone(void) { return SGTitleHarnessMissingLines; }
 NSString *SGKaraokePlayingTrack(void) { return SGURIString(state.track.URI); }
 NSArray *SGKaraokeLinesForTrack(NSString *trackID) {
     if (!trackID || !SGRPlayerLyricsAvailable()) return nil;
+    if ([trackID isEqual:@"spotify:track:chorus"]) return SGKaraokeEstimatedLines(@[@30000, @60000], @[@"Verse", @"[Chorus]"]);
     return SGRPlayerLyricLineOn() ? SGKaraokeEstimatedLines(@[@30000, @34000], @[@"Verse", @"Next"]) : SGKaraokeStaticLines(@[@"Verse"]);
 }
 NSNotificationName const SGKaraokeLinesKeptNotification = @"harness.kept";
@@ -176,6 +178,7 @@ NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"harness.vi
 NSString *const SGPlayerTransitionNotification = @"harness.playerTransition";
 NSString *const SGPlayerTransitionEndedNotification = @"harness.playerTransitionEnded";
 double landscapeSeek = -1;
+SEL landscapeCommand;
 void SGKaraokeSeek(NSInteger ms) { landscapeSeek = ms / 1000.0; }
 NSInteger SGKaraokePositionMs(void) { return state.position * 1000; }
 BOOL SGRPlayerCoveredBySheet(void) { return NO; }
@@ -224,9 +227,13 @@ NSString *SGRSaveSymbol(BOOL saved) {
 #import "Redesigned/Theme/PlayerSkin.h"
 BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit, CGPoint point)) { return NO; }
 BOOL SGPlayerPlaybackIsLocal(void) { return YES; }
-void SGRNeedSpectrumReader(BOOL need) {}
-BOOL SGRSpectrumRead(float *bins, NSUInteger count) { return NO; }
-BOOL SGRSpectrumReadWave(float *samples, NSUInteger count) { return NO; }
+NSInteger skinReaders;
+void SGRNeedSpectrumReader(BOOL need) { skinReaders += need ? 1 : -1; }
+uint64_t SGRSpectrumRead(float *bins) {
+    for (int i = 0; i < SGRSpectrumBands; i++) bins[i] = SGRSpectrumFloor;
+    return 0;
+}
+void SGRSpectrumReadWave(float *samples) { memset(samples, 0, SGRSpectrumWave * sizeof(float)); }
 void SGRPlayerSkinFollowStyle(void) {}
 NSInteger SGRPlayerStylePicked(void) { return SGInt(SGRKeyPlayerStyle, 0); }
 SGSingState SGSingCurrentState(void) { return 0; }
@@ -242,7 +249,11 @@ int sg_mixerPanelRefreshCount, sg_mixerPanelTeardownCount;
 void SGPlayFeedback(SGFeedback feedback) {}
 void SGScrubBarBegan(SGScrub *scrub, float position, BOOL song) {}
 void SGScrubBarMoved(SGScrub *scrub, float position) {}
-NSURL *SGRPlayerMotionClip(UIImage **poster) { return nil; }
+NSURL *SGTitleHarnessClip;
+NSURL *SGRPlayerMotionClip(UIImage **poster) {
+    if (poster) *poster = SGTitleHarnessClip ? [UIImage systemImageNamed:@"music.note"] : nil;
+    return SGTitleHarnessClip;
+}
 NSNotificationName const SGRPlayerMotionDidChangeNotification = @"harness.motion";
 NSNotificationName const SGRPlayerRouteDidChangeNotification = @"harness.route";
 NSNotificationName const SGTrackColorsChanged = @"harness.ink";
@@ -251,7 +262,9 @@ UIColor *SGColorRGB(NSInteger rgb) { return nil; }
 @interface LandscapePlayer : NSObject
 @end
 @implementation LandscapePlayer
-- (id)pause:(id)options { return nil; }
+- (id)pause:(id)options { landscapeCommand = _cmd; return nil; }
+- (id)skipToPreviousTrackWithOptions:(id)options { landscapeCommand = _cmd; return nil; }
+- (id)skipToNextTrackWithOptions:(id)options { landscapeCommand = _cmd; return nil; }
 - (void)seekTo:(double)seconds { landscapeSeek = seconds; }
 - (id)setOptions:(SPTPlayerOptionOverrides *)options loggingParams:(id)params {
     [state.options setValue:options.repeatingContext forKey:@"repeatingContext"];

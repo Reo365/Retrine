@@ -3,6 +3,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
 #import "../album-covers/automatic-stills.h"
+NSDictionary *SGAlbumCoverPeekRecord(NSString *uri) { return [uri isEqual:SGFixtureAlbum] ? @{@"kind":@"photo"} : nil; }
 #import "../harness-wait.h"
 #import "Core/SGCore.h"
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -84,6 +85,7 @@ UIColor *SGRAccent(void) {
     return [UIColor colorWithRed:(SGSpotifyGreen >> 16) / 255.0 green:((SGSpotifyGreen >> 8) & 255) / 255.0
                             blue:(SGSpotifyGreen & 255) / 255.0 alpha:1];
 }
+UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 UIColor *SGRNeutralField(void) { return UIColor.blackColor; }
 BOOL SGRReduceMotion(void) { return YES; }
 void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(BOOL)) {

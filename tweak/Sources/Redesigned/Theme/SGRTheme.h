@@ -14,12 +14,17 @@ static inline BOOL SGRThemeEnabled(void) {
 @property (nonatomic, readonly) NSInteger accentRGB;
 @end
 
+@interface SGRThemePalette (Press)
+- (UIColor *)pressInkWithAlpha:(CGFloat)alpha;
+@end
+
 SGRThemePalette *SGRThemeResolve(NSDictionary *preset, NSString *page, UIColor *artwork, BOOL increasedContrast);
 SGRThemePalette *SGRThemePreview(NSString *page);
 NSString *SGRThemeSelection(NSDictionary *document);
 void SGRThemeNoteSystemStyleChange(UIUserInterfaceStyle style);
 SGRThemePalette *SGRThemeForPage(NSString *page);
 extern SGRThemePalette *(*SGRThemeForView)(UIView *view);
+UIColor *SGRThemeBackgroundSource(UIView *view, CGColorRef displayed);
 // Component-owned ink and fill; pass nil for both to release a reused view.
 extern void (*SGRThemeStyle)(UIView *view, UIColor *ink, UIColor *fill);
 extern void (*SGRBindThemeTrackTitle)(UILabel *title);
@@ -35,7 +40,7 @@ static inline const void *SGRThemeFillKey(void) { return sel_registerName("sgr_t
 static inline void SGRThemeGlass(UIVisualEffectView *view, SGRThemePalette *theme) {
     BOOL solid = UIAccessibilityIsReduceTransparencyEnabled();
     view.overrideUserInterfaceStyle = theme.style;
+    view.contentView.backgroundColor = solid ? theme.glass : [theme.glass colorWithAlphaComponent:SGRThemeGlassOpacity];
     view.effect = solid ? nil : [UIBlurEffect effectWithStyle:theme.style == UIUserInterfaceStyleLight
         ? UIBlurEffectStyleSystemThinMaterialLight : UIBlurEffectStyleSystemThinMaterialDark];
-    view.contentView.backgroundColor = solid ? theme.glass : [theme.glass colorWithAlphaComponent:SGRThemeGlassOpacity];
 }

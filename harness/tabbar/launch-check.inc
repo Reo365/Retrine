@@ -61,6 +61,14 @@ static NSIndexPath *editableTab(UITableView *table, NSString *title) {
 }
 
 static void runStockObservation(UIWindow *window) {
+    UIView *swiftBar = [[HarnessStockBar alloc] initWithFrame:CGRectMake(0, 0, 320, 49)];
+    UIStackView *swiftRow = [[UIStackView alloc] initWithFrame:swiftBar.bounds];
+    [swiftBar addSubview:swiftRow];
+    for (NSString *name in @[@"Start", @"Lookup"])
+        [swiftRow addArrangedSubview:item(_TtC23NavigationUI_TabBarImpl21TabBarItemElementView.class, name, @"circle", NO)];
+    SGRComposeTabBar(swiftBar, [NSMapTable strongToStrongObjectsMapTable]);
+    HARNESS_CHECK([SGBarTabID(swiftRow.arrangedSubviews[1]) isEqual:@"tab:search"]);
+    HARNESS_CHECK([SGRNavbarStockURIs()[@"Start"] isEqual:@"spotify:home"]);
     SGSetEnabled(SGRKeyNavbar, YES);
     SGSetEnabled(SGRKeyNavbarHideLabels, NO);
     NSArray *mixed = @[@{@"id":@"Home"}, @{@"id":@"Bad", @"icon":@5}, @{@"id":@"Bad", @"uri":@{}},
@@ -84,7 +92,8 @@ static void runStockObservation(UIWindow *window) {
     SGRSetNavbarStockURIs(@{@"검색하기":@"spotify:collection"});
     [home layoutSubviews];
     HARNESS_CHECK([live.items.firstObject.title isEqual:@"검색하기"]);
-    SGRSetNavbarStockURIs(@{@"검색하기":@"spotify:find"});
+    [[_TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl new] items];
+    HARNESS_CHECK([SGRNavbarStockURIs() isEqual:@{@"검색하기":@"spotify:find"}]);
     [home layoutSubviews];
     HARNESS_CHECK([live.items.firstObject.title isEqual:@"Lookup"]);
     checkStockDiscovery(search);
@@ -195,7 +204,7 @@ static void checkCustomSearch(UIStackView *row, UITabBar *main, SPNavigationCont
     }
     SGRSetNavbarLayout(@[@{@"id":@"Home"}, preset, @{@"id":raw.text, @"hidden":@YES}]);
     SGRSetNavbarSplit(split ? @[preset] : @[]);
-    SGSetEnabled(SGRKeyNavbarKeyboard, YES);
+    SGSetEnabled(SGRKeySearchOpensKeyboard, YES);
     [home layoutSubviews];
     UITabBar *bar = split ? [main valueForKey:@"partner"] : main;
     NSUInteger index = split ? 0 : 1;
@@ -235,7 +244,7 @@ static void checkCustomSearch(UIStackView *row, UITabBar *main, SPNavigationCont
         [home layoutSubviews];
         dispatch_async(dispatch_get_main_queue(), ^{
             HARNESS_CHECK(openings == 1 && sgHarnessSelections == 1 && nav.topViewController == page);
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyNavbarKeyboard];
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeySearchOpensKeyboard];
             puts("[harness] PASS custom Search");
             exit(0);
         });

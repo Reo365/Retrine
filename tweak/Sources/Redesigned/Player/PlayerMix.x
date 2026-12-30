@@ -1,6 +1,8 @@
 #import "Shared/AutoMix/SGTransitionCommands.h"
 #import "Shared/SGMediaClock.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/ImageFraming/SGImageFraming.h"
+#import "Shared/Player/SGPlayingArtwork.h"
 #import <stdatomic.h>
 // PlayerMix.h says what this is for.
 //
@@ -25,6 +27,7 @@
 #import "Shared/AutoMix/AutoMixPreview.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Player.h"
+#import "PlayerLandscape.h"
 #import "PlayerMix.h"
 
 static BOOL sg_progressOn, sg_queueOn, sg_artworkOn;
@@ -398,7 +401,7 @@ static NSURLSession *coverSession(void) {
     return session;
 }
 
-NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
+static NSProgress *loadTrackCover(NSURL *url, BOOL prepareFullSize, void (^done)(UIImage *image)) {
     if (!url) {
         done(nil);
         return nil;
@@ -406,7 +409,8 @@ NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
     NSProgress *progress = [NSProgress discreteProgressWithTotalUnitCount:1];
     void (^decode)(NSData *) = ^(NSData *data) {
         if (progress.cancelled) return;
-        UIImage *image = [[UIImage imageWithData:data] imageByPreparingForDisplay];
+        UIImage *image = data.length ? [UIImage imageWithData:data] : nil;
+        if (prepareFullSize) image = [image imageByPreparingForDisplay];
         if (!image) SGLog(@"redesign player: the cover %@ did not come", url.lastPathComponent);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (progress.cancelled) return;
@@ -425,6 +429,11 @@ NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
     progress.cancellationHandler = ^{ [weakTask cancel]; };
     [task resume];
     return progress;
+}
+
+NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
+    // Keep the source lazy until Playing Next can request a thumbnail at its row's display scale.
+    return loadTrackCover(url, NO, done);
 }
 
 #pragma mark - the stage
@@ -464,7 +473,7 @@ static BOOL seen(UIView *view) {
 }
 
 static BOOL surfaceHeld(UIView *view) {
-    return !sg_artworkOn || !seen(view) || SGRReduceMotion() || SGRPlayerIsTransitioning() || SGRPlayerPageOpen()
+    return !sg_artworkOn || SGRPlayerLandscapeOwns(view.window) || !seen(view) || SGRReduceMotion() || SGRPlayerIsTransitioning() || SGRPlayerPageOpen()
         || SGRPlayerMorphHoldsCover() || mixIsInactive() || wideLayout(view.traitCollection);
 }
 
@@ -493,6 +502,10 @@ typedef NS_ENUM(NSUInteger, SGRMixPhase) {
 
 static BOOL mixIsInactive(void) {
     return sg_mixStage.isInactive || !SGRArtworkAppIsActive();
+}
+
+static BOOL landscapeOwnsPlayer(void) {
+    return SGRPlayerLandscapeOwns(SGRPlayerField().window ?: SGRPlayerSpotifyView().window);
 }
 
 @implementation SGRMixStage {
@@ -530,12 +543,13 @@ static BOOL mixIsInactive(void) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resigned) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated) name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(coversChanged:) name:SGAlbumCoverChanged object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(coversChanged:) name:SGImageFramingDidChange object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(visibilityChanged) name:SGRPlayerVisibilityDidChangeNotification object:nil];
     return self;
 }
 
 - (BOOL)isInactive {
-    return _inactive || !SGRArtworkAppIsActive();
+    return _inactive || !SGRArtworkAppIsActive() || landscapeOwnsPlayer();
 }
 
 - (void)cancelPendingLoads {
@@ -571,6 +585,14 @@ static BOOL mixIsInactive(void) {
             [self endInto:MixReleased];
         }
     }
+    if (landscapeOwnsPlayer()) {
+        [self cancelPendingLoads];
+        if (_phase == MixWatching) [self endInto:MixWatching];
+        else [self interruptArtwork];
+        return;
+    }
+    if (sg_slidersDirty) layOutSliders();
+    if (_phase == MixWatching || _interrupted) [self readTracks:sg_acceptedState];
     [self wake];
 }
 
@@ -647,15 +669,19 @@ static BOOL mixIsInactive(void) {
 }
 
 - (void)readTracks:(SPTPlayerState *)state {
-    if (!sg_artworkOn || !_plan.timesKnown || _plan.kind != SGTransitionKindCrossfade) return;
+    if (!sg_artworkOn || !_plan.timesKnown || _plan.kind != SGTransitionKindCrossfade || [self isInactive]) return;
     SPTPlayerTrack *incoming = nil;
     if (_occurrence == _watchOccurrence && SGRMixTrackIs(state.track, _plan.fromURI, _plan.fromUID)) {
-        _fromAlbum = SGTrackAlbumURI(state.track) ?: _fromAlbum;
+        NSString *album = SGTrackAlbumURI(state.track);
+        if (album && ![album isEqual:_fromAlbum]) _fromSource = nil;
+        _fromAlbum = album ?: _fromAlbum;
         _fromNativeURL = SGRPlayerNativeCoverURL(state.track, NO) ?: _fromNativeURL;
         incoming = SGPlayerUpcomingTracks(state, 1).firstObject;
     } else incoming = state.track;
     if (SGRMixTrackIs(incoming, _plan.toURI, _plan.toUID)) {
-        _toAlbum = SGTrackAlbumURI(incoming) ?: _toAlbum;
+        NSString *album = SGTrackAlbumURI(incoming);
+        if (album && ![album isEqual:_toAlbum]) _toSource = nil;
+        _toAlbum = album ?: _toAlbum;
         _toNativeURL = SGRPlayerNativeCoverURL(incoming, NO) ?: _toNativeURL;
     }
     [self loadImagesForAlbums:nil];
@@ -664,6 +690,10 @@ static BOOL mixIsInactive(void) {
 - (void)coversChanged:(NSNotification *)note {
     if (!_plan || [note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
     NSArray *albums = note.object ? @[note.object] : note.userInfo[SGAlbumCoverChangedURIsKey];
+    if ([note.name isEqual:SGImageFramingDidChange]) {
+        if ([albums containsObject:_fromAlbum]) _fromSource = nil;
+        if ([albums containsObject:_toAlbum]) _toSource = nil;
+    }
     if (albums.count) [self loadImagesForAlbums:albums];
 }
 
@@ -674,8 +704,9 @@ static BOOL mixIsInactive(void) {
     }
     SGTransitionFacts *plan = _plan;
     BOOL from = !albums || [albums containsObject:_fromAlbum], to = !albums || [albums containsObject:_toAlbum];
-    NSURL *fromURL = from ? (SGAlbumCoverStillURL(_fromAlbum) ?: _fromNativeURL) : nil;
-    NSURL *toURL = to ? (SGAlbumCoverStillURL(_toAlbum) ?: _toNativeURL) : nil;
+    NSURL *fromStill = from ? SGAlbumCoverStillURL(_fromAlbum) : nil;
+    NSURL *toStill = to ? SGAlbumCoverStillURL(_toAlbum) : nil;
+    NSURL *fromURL = fromStill ?: _fromNativeURL, *toURL = toStill ?: _toNativeURL;
     if (from && !(_fromSource == fromURL || [_fromSource isEqual:fromURL])) {
         ++_fromLoadToken;
         _fromSource = fromURL;
@@ -685,7 +716,7 @@ static BOOL mixIsInactive(void) {
         _fromLoaded = view == nil;
         if (view) {
             NSUInteger token = _fromLoadToken;
-            _fromLoad = SGRLoadTrackCover(fromURL, ^(UIImage *image) {
+            _fromLoad = loadTrackCover(fromURL, YES, ^(UIImage *image) {
                 if (self->_plan != plan || token != self->_fromLoadToken || !view || self->_view != view || [self isInactive]) {
                     if (self->_plan == plan && token == self->_fromLoadToken) {
                         self->_fromSource = nil;
@@ -696,6 +727,7 @@ static BOOL mixIsInactive(void) {
                 self->_fromLoad = nil;
                 self->_fromLoaded = YES;
                 if (!image) { [self endInto:MixReleased]; return; }
+                image = SGPlayingArtworkStill(image, self->_fromAlbum, fromStill != nil);
                 [self->_view setOutgoingImage:image];
                 if (self->_phase == MixOwningA) SGRPlayerUpdateArtwork(self->_lease, sg_playURI, sg_playUID ?: plan.fromUID, image);
             });
@@ -709,7 +741,7 @@ static BOOL mixIsInactive(void) {
         _toLoaded = NO;
         _toImage = nil;
         NSUInteger token = _toLoadToken;
-        _toLoad = SGRLoadTrackCover(toURL, ^(UIImage *image) {
+        _toLoad = loadTrackCover(toURL, YES, ^(UIImage *image) {
             if (self->_plan != plan || token != self->_toLoadToken || [self isInactive]) {
                 if (self->_plan == plan && token == self->_toLoadToken) {
                     self->_toSource = nil;
@@ -719,6 +751,7 @@ static BOOL mixIsInactive(void) {
             }
             self->_toLoad = nil;
             self->_toLoaded = YES;
+            image = SGPlayingArtworkStill(image, self->_toAlbum, toStill != nil);
             self->_toImage = image;
             if (self->_motion.poster) return;
             if (!image && self->_lease) { [self endInto:MixReleased]; return; }

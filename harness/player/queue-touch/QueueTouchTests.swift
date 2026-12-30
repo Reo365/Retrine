@@ -30,6 +30,17 @@ final class QueueTouchTests: XCTestCase {
         XCTAssertEqual(header.label, "Added spotify:track:2")
     }
 
+    func testUnavailableRemoveDoesNotPlay() {
+        app.launchArguments = ["-readOnlyQueue"]
+        app.launch()
+        let song = table.cells.containing(NSPredicate(format: "label == %@", "Song 2")).firstMatch
+        let start = song.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
+        start.press(forDuration: 0, thenDragTo: song.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)))
+        XCTAssertEqual(header.label, "Player")
+        song.tap()
+        XCTAssertEqual(header.label, "Song 2")
+    }
+
     func testFullRemove() {
         app.launch()
         let song = table.cells.containing(NSPredicate(format: "label == %@", "Song 2")).firstMatch

@@ -93,8 +93,7 @@ static UIImage *placeholderCover(void) {
     UIFont *title = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold], *artist = [UIFont systemFontOfSize:14];
     _track.font = cinema ? title : SGRModeLabelFontFor(mode, title, UIFontWeightSemibold);
     _artist.font = cinema ? artist : SGRModeLabelFontFor(mode, artist, UIFontWeightRegular);
-    _track.textColor = mode == SGModeAeroDay ? SGColorRGB(0x082947) :
-        mode == SGModeTokyoStereo ? SGColorRGB(0x93FFDC) : UIColor.whiteColor;
+    _track.textColor = SGRModeBarInk(mode, NO);
     _artist.textColor = cinema ? SGColorRGB(0xE0E4EA) : [_track.textColor colorWithAlphaComponent:0.84];
     _glyph.tintColor = SGRModeMiniInk(mode);
     // Replace the three small layers on selection. A gradient's direction,
@@ -547,7 +546,10 @@ static UILabel *caption(UIFontTextStyle style, UIColor *ink) {
         else [defaults removeObjectForKey:SGKeyModeStrengths];
         SGPrefsChanged();
     }
-    if (_choice != SGInt(SGKeyVisualMode, SGModeNormal)) SGSetInt(SGKeyVisualMode, _choice);
+    if (_choice != SGInt(SGKeyVisualMode, SGModeNormal)) {
+        SGRestartWillChange(SGKeyVisualMode, ^id { return @(SGInt(SGKeyVisualMode, SGModeNormal)); });
+        SGSetInt(SGKeyVisualMode, _choice);
+    }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:SGModeStrengthDidChange object:nil];
     if (_choice == live) [self close];
     else [self closeWithCompletion:^{

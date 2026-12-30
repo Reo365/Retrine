@@ -22,6 +22,7 @@
 #import "Native/Album/Album.h"
 #import "Native/Artist/Artist.h"
 #import "Redesigned/Home/Home.h"
+#import "Redesigned/Search/SearchKeyboard.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Pages/SGRDrawer.h"
 #import "Settings/SGPageTheme.h"
@@ -73,30 +74,6 @@
 #import "Redesigned/Artist/Artist.h"
 #import "Redesigned/Playlist/Playlist.h"
 #import "Pages.h"
-
-static atomic_bool sg_flagOverrideCountDirty = true;
-static _Atomic(NSUInteger) sg_flagOverrideCount;
-
-static NSUInteger cachedFlagOverrideCount(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification
-                                                        object:nil
-                                                         queue:nil
-                                                    usingBlock:^(NSNotification *note) {
-            atomic_store_explicit(&sg_flagOverrideCountDirty, true, memory_order_release);
-        }];
-    });
-    if (!atomic_load_explicit(&sg_flagOverrideCountDirty, memory_order_acquire))
-        return atomic_load_explicit(&sg_flagOverrideCount, memory_order_acquire);
-    atomic_store_explicit(&sg_flagOverrideCountDirty, false, memory_order_release);
-    NSUInteger forced = 0;
-    for (NSString *key in NSUserDefaults.standardUserDefaults.dictionaryRepresentation) {
-        forced += [key hasPrefix:SGFlagOverridePrefix];
-    }
-    atomic_store_explicit(&sg_flagOverrideCount, forced, memory_order_release);
-    return forced;
-}
 
 static const CGFloat kRowHeight = 56;
 static char kRowKey, kInsetKey;
@@ -250,9 +227,50 @@ static NSArray *canonicalPlace(NSArray *place) {
 @end
 #endif
 
-@interface SGRootSettingsPage : SGModPage
+// Browse can remain visible behind a sheet. Observe the entire stack, not its current page.
+@interface SGSearchSheetReturn : UIView
+@property (nonatomic, weak) UINavigationController *sheet;
+@property (nonatomic, weak) UIViewController *browse;
 @end
-@implementation SGRootSettingsPage
+@implementation SGSearchSheetReturn
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window) return;
+    // UIKit finishes clearing the presentation after detaching its view.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *browse = self.browse;
+        if (browse && !self.window && !self.sheet.presentingViewController)
+            SGRRequestSearch(browse.viewIfLoaded.window, browse, nil);
+    });
+}
+@end
+
+@interface SGRootSettingsPage : SGModPage
+@property (nonatomic, weak) UIViewController *searchOrigin;
+@end
+@implementation SGRootSettingsPage {
+    NSNumber *_flagOverrideCount;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    // Flag editors and backup/reset live on child pages. Refresh before the root ticks its rows.
+    _flagOverrideCount = nil;
+    [super viewWillAppear:animated];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    UIViewController *browse = self.searchOrigin;
+    if (!browse) return;
+    SGRSearchModSettingsDidAppear(browse, self.view.window);
+}
+- (NSString *)flagOverrideSummary {
+    if (!_flagOverrideCount) {
+        NSUInteger forced = 0;
+        for (NSString *key in [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier])
+            forced += [key hasPrefix:SGFlagOverridePrefix];
+        _flagOverrideCount = @(forced);
+    }
+    return _flagOverrideCount.unsignedIntegerValue ? _flagOverrideCount.stringValue : nil;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self leadWithPreview:[SGRootHeader new] below:nil];
@@ -260,7 +278,7 @@ static NSArray *canonicalPlace(NSArray *place) {
 - (BOOL)previewStays { return NO; }
 @end
 
-static UIViewController *modSettingsPage(void) {
+static SGRootSettingsPage *modSettingsPage(void) {
     // Opening the page is the only thing that asks; the cache keeps it to once every six hours.
     SGCheckForUpdate(NO);
     NSMutableArray<SGModSection *> *sections = [NSMutableArray array];
@@ -487,10 +505,6 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *flags = foundBy(pageRow(SGL(@"settings.main.all_flags.title", @"All flags"), @"flag.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGAllFlagsPage(); }),
                               namedFor(@"allflags"),
                               SGL(@"settings.search.all_flags.keywords", @"remote config feature flags overrides"));
-    flags.value = ^NSString *{
-        NSUInteger forced = cachedFlagOverrideCount();
-        return forced ? @(forced).stringValue : nil;
-    };
     SGModRow *apiKeys = foundBy(pageRow(SGL(@"settings.dj.retrine.keys", @"API keys"), @"key.fill", UIColor.systemGrayColor, ^UIViewController *{ return SGAPIKeysPage(); }),
                                 namedFor(@"apiKeys"), SGL(@"settings.api_keys.keywords", @"lyrics translation AI Gemini Claude OpenAI DeepL Spicy Lyrics Deezer"));
     apiKeys.searchDescendantKeywords = [@[lyrics.title, SGL(@"settings.lyrics.translation_ai.title", @"Translation & AI"), dj.title] componentsJoinedByString:@" "];
@@ -503,7 +517,9 @@ static UIViewController *modSettingsPage(void) {
             flags,
             mod,
     ])];
-    SGModPage *page = [[SGRootSettingsPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
+    SGRootSettingsPage *page = [[SGRootSettingsPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
+    __weak SGRootSettingsPage *weakPage = page;
+    flags.value = ^NSString *{ return [weakPage flagOverrideSummary]; };
     page.tiles = YES;
     page.searchable = YES;
     SGSettingsIndexMovesWith(page, ^NSArray *(NSArray *place) { return canonicalPlace(place); });
@@ -629,6 +645,26 @@ static UIViewController *settingsListIn(UIViewController *page, Class kind) {
     return nil;
 }
 
+static void showModSettings(UIViewController *owner) {
+    SGRootSettingsPage *page = modSettingsPage();
+    if (SGRedesignedUI()) {
+        UINavigationController *nav = owner.navigationController;
+        UIViewController *source = nav.topViewController ?: owner;
+        NSArray<UIViewController *> *stack = nav.viewControllers;
+        if (stack.count > 1 && settingsListIn(source, NSClassFromString(@"_TtC21Settings_PlatformImpl26SettingsListViewController")))
+            source = stack[stack.count - 2];
+        page.searchOrigin = settingsListIn(source, NSClassFromString(@"_TtC21Browse_BrowsePageImpl24BrowsePageViewController"));
+    }
+    SGShowPage(owner, page);
+    UINavigationController *sheet = page.navigationController;
+    if (page.searchOrigin && sheet && sheet != owner.navigationController) {
+        SGSearchSheetReturn *observer = [SGSearchSheetReturn new];
+        observer.browse = page.searchOrigin;
+        observer.sheet = sheet;
+        [sheet.view addSubview:observer];
+    }
+}
+
 // The drawer is presented over the app, so its row closes it first and pushes onto the stack it
 // was covering, the way the drawer's own rows open their pages.
 - (void)open {
@@ -638,12 +674,12 @@ static UIViewController *settingsListIn(UIViewController *page, Class kind) {
     }
     UIViewController *presenting = self.drawer ? owner.presentingViewController : nil;
     if (!presenting) {
-        SGShowPage(owner, modSettingsPage());
+        showModSettings(owner);
         return;
     }
     [presenting dismissViewControllerAnimated:YES completion:^{
         UINavigationController *nav = (UINavigationController *)settingsListIn(presenting, UINavigationController.class);
-        SGShowPage(nav.topViewController ?: presenting, modSettingsPage());
+        showModSettings(nav.topViewController ?: presenting);
     }];
 }
 
@@ -658,7 +694,7 @@ void SGOpenModSettings(UIView *source) {
     UINavigationController *nav = nil;
     for (UIViewController *page = owner; page && !nav; page = page.parentViewController)
         nav = (UINavigationController *)settingsListIn(page, UINavigationController.class);
-    SGShowPage(nav.topViewController ?: SGTopController(), modSettingsPage());
+    showModSettings(nav.topViewController ?: SGTopController());
 }
 
 // At the end of the settings list, or above the first row of the drawer's, with the inset for it
@@ -674,11 +710,11 @@ static void placeRow(UICollectionView *list, SGModSettingsRow *row) {
     row.center = CGPointMake(list.bounds.size.width / 2, row.drawer ? -kRowHeight / 2 : bottom + kRowHeight / 2);
 
     UIEdgeInsets inset = list.contentInset;
-    NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
-    if (applied && UIEdgeInsetsEqualToEdgeInsets(inset, applied.UIEdgeInsetsValue)) return;
-    if (row.drawer) inset.top += kRowHeight;
-    else inset.bottom += kRowHeight;
-    objc_setAssociatedObject(list, &kInsetKey, [NSValue valueWithUIEdgeInsets:inset], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSNumber *applied = objc_getAssociatedObject(list, &kInsetKey);
+    CGFloat *edge = row.drawer ? &inset.top : &inset.bottom;
+    if (applied && *edge == applied.doubleValue) return;
+    *edge += kRowHeight;
+    objc_setAssociatedObject(list, &kInsetKey, @(*edge), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     list.contentInset = inset;
 }
 
@@ -709,13 +745,13 @@ static BOOL isSettingsRoot(UIViewController *list) {
         // as that took; the row goes again as soon as it can be seen for what it is.
         if (!root && !row.drawer) {
             UICollectionView *list = (UICollectionView *)sub;
-            NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
+            NSNumber *applied = objc_getAssociatedObject(list, &kInsetKey);
             objc_setAssociatedObject(list, &kInsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [row untrack];
             [row removeFromSuperview];
             objc_setAssociatedObject(sub, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             UIEdgeInsets inset = list.contentInset;
-            if (row && applied && inset.bottom == applied.UIEdgeInsetsValue.bottom) {
+            if (row && applied && inset.bottom == applied.doubleValue) {
                 inset.bottom -= kRowHeight;
                 list.contentInset = inset;
             }

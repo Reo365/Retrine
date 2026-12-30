@@ -1060,6 +1060,12 @@ static SGRThemePalette *themeForPill(UIView *view) {
 @implementation _TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView
 @end
 
+@interface HarnessTrackingFilters : SGRHomeFilters
+@end
+@implementation HarnessTrackingFilters
+- (BOOL)isTracking { return YES; }
+@end
+
 static UIControl *filterChip(NSString *identifier, NSString *title, NSMutableArray *actions) {
     UIControl *chip = [UIControl new];
     chip.accessibilityIdentifier = identifier;
@@ -1250,6 +1256,41 @@ static void checkQuickFollowing(void) {
     waitFor(@"original pill restored", ^BOOL { return !buttons.following && buttons.bounds.size.width == 92; });
     closePage(page);
     puts("[harness] PASS quick Following, cancellation, timeout and live LTR/RTL pill");
+}
+
+static void checkHomeTabReturn(CGSize size, BOOL hasContent) {
+    HarnessHomePage *page = openPage(size, NO);
+    arrive(page, @[]);
+    if (!hasContent) page->contentViewController = nil;
+    page.feedList.traitOverrides.displayScale = 2;
+    UIView *header = page.element.header;
+    UILabel *title = objc_getAssociatedObject(header, &kTitleKey);
+    UIView *buttons = buttonsIn(header);
+    UIView *holder = objc_getAssociatedObject(header, &kGlassKey);
+    UIView *pane = holder.subviews.firstObject;
+    HARNESS_CHECK(title.bounds.size.height > 0 && pane && !pane.hidden);
+    NSUInteger feedPasses = sg_feedPasses, pagePasses = page.pagePasses;
+    [page.view removeFromSuperview];
+    scrollTitle(page, 0.5);
+    HARNESS_CHECK(title.alpha == 1 && title.transform.ty == 0);
+    scrollTitle(page, 0);
+    [host().view addSubview:page.view];
+    scrollTitle(page, 0.5);
+    for (UIView *part in @[title, buttons, page.avatar]) {
+        HARNESS_CHECK(part.alpha == 0.5 && part.transform.ty == -title.bounds.size.height / 2);
+    }
+    scrollTitle(page, 1);
+    for (UIView *part in @[title, buttons, page.avatar]) {
+        HARNESS_CHECK(part.alpha == 0 && part.transform.ty == -title.bounds.size.height);
+    }
+    HARNESS_CHECK(pane.hidden && holder.transform.ty == -title.bounds.size.height);
+    scrollTitle(page, 0);
+    for (UIView *part in @[title, buttons, page.avatar]) {
+        HARNESS_CHECK(part.alpha == 1 && part.transform.ty == 0);
+    }
+    HARNESS_CHECK(!pane.hidden && !holder.hidden && holder.transform.ty == 0);
+    HARNESS_CHECK(sg_feedPasses == feedPasses && page.pagePasses == pagePasses);
+    closePage(page);
 }
 
 static void checkScrollPill(BOOL pinned) {
@@ -1981,9 +2022,30 @@ static void checkAlternateLayout(NSInteger layout) {
     UIView *shelf = harnessTopPicksShelf(CGRectMake(0, 0, 390, 400));
     UIImageView *source = [UIImageView new];
     UIButton *card = addCard(shelf, @"Components.UI.HomeCard", @"Mix", (CGRect){CGPointZero, size}, source);
-    source.image = picture(UIColor.orangeColor);
-    HARNESS_CHECK(SGRHomeStyleLargeCard(card));
+    card.traitOverrides.displayScale = 2;
+    UIView *content = [[UIView alloc] initWithFrame:card.bounds];
+    [card addSubview:content];
+    UIView *branch = [[UIView alloc] initWithFrame:content.bounds];
+    [branch addSubview:source.superview];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 140, 140, 20)];
+    title.accessibilityIdentifier = @"Encore.Label-internal";
+    title.text = @"Placeholder Placeholder";
+    [branch addSubview:title];
+    [content addSubview:branch];
+    [card layoutIfNeeded];
     UIImageView *copy = harnessTopPicksCopy(card);
+    HARNESS_CHECK(copy && !copy.image && title.alpha == 0);
+    [branch removeFromSuperview];
+    title.text = @"Late Shift";
+    source.image = picture(UIColor.orangeColor);
+    [content addSubview:branch];
+    [card layoutIfNeeded];
+    NSMutableArray *captions = [NSMutableArray array];
+    for (UIView *view in card.subviews) {
+        if ([view isKindOfClass:UILabel.class] && view.alpha && !view.hidden && ((UILabel *)view).text.length)
+            [captions addObject:((UILabel *)view).text];
+    }
+    HARNESS_CHECK([captions containsObject:@"Late Shift"] && ![captions containsObject:@"Placeholder Placeholder"]);
     HARNESS_CHECK(copy.image == source.image && CGRectContainsRect(card.bounds, copy.frame));
     if (!focus && !gallery) {
         HARNESS_CHECK(copy.frame.origin.x > 120 && copy.frame.size.width == 144);
@@ -1997,7 +2059,6 @@ static void checkAlternateLayout(NSInteger layout) {
     NSMutableArray *actions = [NSMutableArray array];
     UIControl *all = filterChip(@"home-feed-default", @"All", actions);
     UIControl *music = filterChip(@"home-feed-music-chip", @"Music", actions);
-    all.selected = YES;
     music.frame = CGRectMake(80, 0, 60, 44);
     [stack addSubview:all];
     [stack addSubview:music];
@@ -2006,12 +2067,30 @@ static void checkAlternateLayout(NSInteger layout) {
     UISegmentedControl *strip = (id)SGFirstView(page.element.header, ^BOOL(UIView *v) {
         return [v isKindOfClass:UISegmentedControl.class] && !v.hidden;
     });
-    HARNESS_CHECK(strip.numberOfSegments == 2 && strip.selectedSegmentIndex == 0);
+    HARNESS_CHECK(strip.numberOfSegments == 2 && strip.selectedSegmentIndex == UISegmentedControlNoSegment);
     arrive(page, @[cardShelf(kOtherHeading, kOtherCard, size.width, YES, [UIImageView new])]);
     HARNESS_CHECK(page.feedList.contentInset.top == 16 && page.feedList.contentOffset.y == -page.feedList.adjustedContentInset.top);
+    Class original = object_setClass(strip, HarnessTrackingFilters.class);
+    strip.selectedSegmentIndex = 1;
+    music.enabled = NO;
+    music.accessibilityLabel = @"Updated";
+    [stack setNeedsLayout];
+    [stack layoutIfNeeded];
+    HARNESS_CHECK(strip.selectedSegmentIndex == 1 && [strip isEnabledForSegmentAtIndex:1] &&
+                  [[strip titleForSegmentAtIndex:1] isEqual:@"Music"]);
+    object_setClass(strip, original);
+    [strip cancelTrackingWithEvent:nil];
+    [page.element.header layoutIfNeeded];
+    HARNESS_CHECK(strip.selectedSegmentIndex == UISegmentedControlNoSegment && ![strip isEnabledForSegmentAtIndex:1] &&
+                  [[strip titleForSegmentAtIndex:1] isEqual:@"Updated"]);
+    music.enabled = YES;
+    music.accessibilityLabel = @"Music";
+    [stack setNeedsLayout];
+    [stack layoutIfNeeded];
     strip.selectedSegmentIndex = 1;
     [strip sendActionsForControlEvents:UIControlEventValueChanged];
     HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+    all.selected = YES;
     UIControl *podcasts = filterChip(@"home-feed-podcasts-chip", @"Podcasts", actions);
     UIControl *books = filterChip(@"home-feed-audiobooks-chip", @"Audiobooks", actions);
     UIControl *following = filterChip(@"home-feed-music-following-chip", @"Following", actions);
@@ -2037,7 +2116,50 @@ static void checkAlternateLayout(NSInteger layout) {
         for (NSUInteger i = 0; i < titles.count; i++)
             HARNESS_CHECK([strip isEnabledForSegmentAtIndex:i] && [[strip titleForSegmentAtIndex:i] isEqual:titles[i]]);
     };
+    checkFilters(base, 1);
+    all.selected = NO;
+    checkFilters(base, 1);
+    music.selected = YES;
+    checkFilters(base, 1);
+    music.selected = NO;
+    all.selected = YES;
     checkFilters(base, 0);
+    [actions removeAllObjects];
+    strip.selectedSegmentIndex = 1;
+    HARNESS_CHECK(!strip.tracking);
+    checkFilters(base, 1);
+    [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+    checkFilters(base, 1);
+    clockAdvance = 10;
+    checkFilters(base, 0);
+    clockAdvance = 0;
+    [actions removeAllObjects];
+    strip.selectedSegmentIndex = 2;
+    checkFilters(base, 2);
+    podcasts.enabled = NO;
+    [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    [stack layoutIfNeeded];
+    HARNESS_CHECK(!actions.count && strip.selectedSegmentIndex == 0);
+    podcasts.enabled = YES;
+    checkFilters(base, 0);
+    strip.selectedSegmentIndex = 2;
+    [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_CHECK([actions isEqual:@[@"Podcasts"]]);
+    checkFilters(base, 2);
+    clockAdvance = 10;
+    checkFilters(base, 0);
+    clockAdvance = 0;
+    strip.selectedSegmentIndex = 1;
+    books.hidden = YES;
+    checkFilters(@[@"All", @"Music", @"Podcasts"], 0);
+    books.hidden = NO;
+    checkFilters(base, 0);
+    strip.selectedSegmentIndex = 1;
+    [strip removeFromSuperview];
+    [page.element.header addSubview:strip];
+    checkFilters(base, 0);
+    strip.selectedSegmentIndex = 2;
     all.selected = NO;
     music.selected = YES;
     checkFilters(base, 1);
@@ -2052,34 +2174,49 @@ static void checkAlternateLayout(NSInteger layout) {
         strip.selectedSegmentIndex = 1;
         [strip sendActionsForControlEvents:UIControlEventValueChanged];
     };
+    music.selected = NO;
+    all.selected = YES;
+    checkFilters(base, 0);
+    [actions removeAllObjects];
+    UIAction *openFollowing = checkMenu(@[SGL(@"settings.home.following", @"Following")]).firstObject;
+    [openFollowing performWithSender:strip target:nil];
+    HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+    all.selected = NO;
+    music.selected = YES;
     following.frame = CGRectMake(20, 0, 0, 44);
     [stack addSubview:following];
+    checkFilters(base, 1);
+    drainMainQueue();
+    HARNESS_CHECK([actions isEqual:(@[@"Music", @"Following"])]);
     following.selected = YES;
-    checkFilters(base, UISegmentedControlNoSegment);
-    UIAction *followingAction = checkMenu(@[@"Following"]).firstObject;
-    HARNESS_CHECK(followingAction.state == UIMenuElementStateOn);
+    NSArray *withFollowing = @[@"All", @"Music", @"Following", @"Podcasts", @"Audiobooks"];
+    checkFilters(withFollowing, 2);
     strip.hidden = YES;
-    UIAction *returnToMusic = checkMenu(@[@"All", @"Music", @"Following", @"Podcasts", @"Audiobooks"])[1];
+    NSArray *fullMenu = checkMenu(withFollowing);
+    UIAction *followingAction = fullMenu[2];
+    HARNESS_CHECK(followingAction.state == UIMenuElementStateOn);
+    UIAction *returnToMusic = fullMenu[1];
     [actions removeAllObjects];
     [returnToMusic performWithSender:strip target:nil];
     HARNESS_CHECK([actions isEqual:@[@"Following"]]);
     following.frame = CGRectMake(-60, 0, 60, 44);
-    checkFilters(base, UISegmentedControlNoSegment);
+    checkFilters(withFollowing, 2);
     tapMusic();
     HARNESS_CHECK([actions isEqual:@[@"Following"]]);
     following.selected = NO;
     checkFilters(base, 1);
     following.selected = YES;
-    checkFilters(base, UISegmentedControlNoSegment);
+    checkFilters(withFollowing, 2);
     following.enabled = NO;
     tapMusic();
     HARNESS_CHECK(!actions.count);
     [stack layoutIfNeeded];
-    HARNESS_CHECK(strip.selectedSegmentIndex == UISegmentedControlNoSegment && ![strip isEnabledForSegmentAtIndex:1]);
-    followingAction = checkMenu(@[@"Following"]).firstObject;
+    HARNESS_CHECK(strip.selectedSegmentIndex == 2 && ![strip isEnabledForSegmentAtIndex:1] && ![strip isEnabledForSegmentAtIndex:2]);
+    strip.hidden = YES;
+    followingAction = checkMenu(withFollowing)[2];
     HARNESS_CHECK(followingAction.attributes & UIMenuElementAttributesDisabled);
     following.enabled = YES;
-    checkFilters(base, UISegmentedControlNoSegment);
+    checkFilters(withFollowing, 2);
     following.hidden = YES;
     tapMusic();
     HARNESS_CHECK(!actions.count);
@@ -2112,6 +2249,7 @@ static void checkAlternateLayout(NSInteger layout) {
     outgoing.enabled = NO;
     resize(page, CGSizeMake(kPortrait.width - strip.bounds.size.width + 240, kPortrait.height));
     NSArray *compact = @[@"All", @"Music", @"Podcasts"];
+    NSArray *compactFollowing = @[@"All", @"Music", @"Following"];
     NSArray *overflow = @[@"Following", @"Audiobooks"];
     for (NSNumber *first in @[@YES, @NO]) {
         for (UIView *old in @[oldMusic, oldPodcasts, outgoing]) {
@@ -2128,11 +2266,9 @@ static void checkAlternateLayout(NSInteger layout) {
         followingGlass.hidden = YES;
         outgoing.enabled = YES;
         outgoing.selected = NO;
-        checkFilters(compact, UISegmentedControlNoSegment);
-        followingAction = checkMenu(overflow).firstObject;
-        HARNESS_CHECK(followingAction.state == UIMenuElementStateOn);
-        strip.selectedSegmentIndex = 2;
-        [strip sendActionsForControlEvents:UIControlEventValueChanged];
+        checkFilters(compactFollowing, 2);
+        UIAction *podcastAction = checkMenu(@[@"Podcasts", @"Audiobooks"]).firstObject;
+        [podcastAction performWithSender:strip target:nil];
         HARNESS_CHECK([actions isEqual:(@[@"Following", @"Podcasts"])]);
         followingGlass.hidden = NO;
         outgoing.enabled = NO;
@@ -2155,7 +2291,7 @@ static void checkAlternateLayout(NSInteger layout) {
             [followingAction performWithSender:strip target:nil];
             HARNESS_CHECK([actions isEqual:@[@"Following"]]);
             followingGlass.hidden = YES;
-            checkFilters(compact, UISegmentedControlNoSegment);
+            checkFilters(compactFollowing, 2);
             tapMusic();
             HARNESS_CHECK([actions isEqual:@[@"Following"]]);
             followingGlass.hidden = NO;
@@ -2196,6 +2332,41 @@ static void checkAlternateLayout(NSInteger layout) {
     books.selected = NO;
     podcasts.selected = YES;
     checkFilters(compact, 2);
+    UIControl *episodes = filterChip(@"home-feed-podcasts-following-chip", @"Following", actions);
+    [row addSubview:episodes];
+    resize(page, kPortrait);
+    NSArray *podcastFilters = [base arrayByAddingObject:@"Following"];
+    checkFilters(podcastFilters, 2);
+    [actions removeAllObjects];
+    strip.selectedSegmentIndex = 4;
+    [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_CHECK([actions isEqual:@[@"Following"]]);
+    episodes.selected = YES;
+    clockAdvance = 10;
+    checkFilters(podcastFilters, 4);
+    clockAdvance = 0;
+    strip.hidden = YES;
+    NSArray *podcastMenu = checkMenu(@[@"All", @"Music", @"Following", @"Podcasts", @"Audiobooks", @"Following"]);
+    for (UIAction *action in podcastMenu)
+        HARNESS_CHECK(action.state == (action == podcastMenu.lastObject ? UIMenuElementStateOn : UIMenuElementStateOff));
+    checkFilters(podcastFilters, 4);
+    [actions removeAllObjects];
+    strip.selectedSegmentIndex = 2;
+    [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_CHECK([actions isEqual:@[@"Following"]]);
+    episodes.selected = NO;
+    checkFilters(podcastFilters, 2);
+    episodes.selected = YES;
+    resize(page, CGSizeMake(kPortrait.width - strip.bounds.size.width + 240, kPortrait.height));
+    checkFilters(compactFollowing, 2);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setBool:YES forKey:SGRKeyHomeHidePodcasts];
+    SGPrefsChanged();
+    checkFilters(@[@"All", @"Music"], UISegmentedControlNoSegment);
+    checkMenu(@[@"Following"]);
+    [defaults removeObjectForKey:SGRKeyHomeHidePodcasts];
+    SGPrefsChanged();
+    [episodes removeFromSuperview];
     podcasts.selected = NO;
     all.selected = YES;
     checkFilters(compact, 0);
@@ -2215,6 +2386,8 @@ static void run(void) {
         puts("PASS pinned Home pill");
         exit(0);
     }
+    withPage(^{ checkHomeTabReturn(CGSizeMake(390, 844), YES); });
+    withPage(^{ checkHomeTabReturn(kPortrait, NO); });
     if (SGBelowiOS26()) {
         UIEdgeInsets saved = host().additionalSafeAreaInsets;
         host().additionalSafeAreaInsets = UIEdgeInsetsMake(44, saved.left, saved.bottom, saved.right);

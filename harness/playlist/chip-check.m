@@ -20,13 +20,33 @@ __attribute__((objc_runtime_name("Reprise_ActionsBarKit.ActionsBarView")))
 @interface Toolbar : UIView @end
 @implementation Toolbar @end
 
+@interface PlaylistSortToolbar : UIControl @end
+@implementation PlaylistSortToolbar @end
+
+@interface SortCell : UICollectionViewCell @end
+@implementation SortCell
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        [self addSubview:[[PlaylistSortToolbar alloc] initWithFrame:self.bounds]];
+    }
+    return self;
+}
+@end
+
+static const NSInteger sortItem = 4;
+
 #if LEGACY_LIST
 __attribute__((objc_runtime_name("Toolbar_Core.ToolbarChipCollectionView")))
 #else
 __attribute__((objc_runtime_name("Reprise_ActionsBarKit.ActionsBarChipCollectionView")))
 #endif
-@interface ToolbarRow : UIView @end
-@implementation ToolbarRow @end
+@interface ToolbarRow : UICollectionView <UICollectionViewDataSource> @end
+@implementation ToolbarRow
+- (NSInteger)collectionView:(UICollectionView *)row numberOfItemsInSection:(NSInteger)section { return 6; }
+- (UICollectionViewCell *)collectionView:(UICollectionView *)row cellForItemAtIndexPath:(NSIndexPath *)path {
+    return [row dequeueReusableCellWithReuseIdentifier:path.item == sortItem ? @"sort" : @"chip" forIndexPath:path];
+}
+@end
 
 @interface FindButton : UIView
 @property(nonatomic) BOOL opened;
@@ -162,15 +182,107 @@ static IMP scalarDelivery;
 - (CGRect)rectForHeaderInSection:(NSInteger)section { return CGRectMake(0, 0, 390, section ? 48 : 0); }
 @end
 
+@interface SPTFreeTierPlaylistEncoreHeaderViewController : UIViewController
+@property(nonatomic, strong) UIScrollView *parentScrollView;
+@property(nonatomic) CGFloat accessoryHeight;
+@property(nonatomic, strong) NSNumber *finalAccessoryHeight;
+@end
+
 __attribute__((objc_runtime_name("_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController")))
 @interface PlaylistController : UIViewController <UIScrollViewDelegate>
 @property(nonatomic, strong) SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation *headerController;
+- (void)attachHeader:(SPTFreeTierPlaylistEncoreHeaderViewController *)header;
 @end
-@implementation PlaylistController
-- (void)scrollViewWillEndDragging:(UIScrollView *)scroll withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)target {
-    if (target->y < -506) target->y = target->y <= -573 ? -640 : -506;
+
+@interface RefreshList : UIScrollView
+@property(nonatomic) BOOL held, gliding;
+@property(nonatomic) CGFloat headerInset;
+@end
+@implementation RefreshList
+- (BOOL)isTracking { return self.held; }
+- (BOOL)isDecelerating { return self.gliding; }
+- (UIEdgeInsets)contentInset { return UIEdgeInsetsMake(self.headerInset, 0, 0, 0); }
+- (UIEdgeInsets)adjustedContentInset { return self.contentInset; }
+@end
+
+static void checkHeaderRefresh(void) {
+    PlaylistController *page = [PlaylistController new];
+    RefreshList *list = [[RefreshList alloc] initWithFrame:CGRectMake(0, 0, 375, 812)];
+    list.traitOverrides.displayScale = 3;
+    list.contentSize = CGSizeMake(375, 20000);
+    SPTFreeTierPlaylistEncoreHeaderViewController *header = [SPTFreeTierPlaylistEncoreHeaderViewController new];
+    header.parentScrollView = list;
+    [page attachHeader:header];
+    // The observed saves → no saves → saves refresh had two different resting positions.
+    list.headerInset = 640;
+    [page viewWillLayoutSubviews];
+    HARNESS_CHECK(list.contentOffset.y == -506);
+    enum { Idle = 1, Tracking = 2, Gliding = 4, Moving = Tracking | Gliding, AllMotion = Idle | Moving };
+    const struct Refresh {
+        CGFloat earlier, start, inForce, firstResult, offset, newRest, expected;
+        unsigned motion;
+    } cases[] = {
+        {-506, -506, -416, -416, -416, -506, -506, AllMotion},
+        {-506, -640, -416, -416, -550, -506, -506, Idle},
+        {-506, -675, -416, -416, -580, -506, -506, Idle},
+        {-506, -450, -416, -450, -450, -506, -450, Idle},
+        {-506, -450, -416, -450, -440, -506, -440, AllMotion},
+        {-506, -450, -416, -450, -470, -506, -470, AllMotion},
+        {-506, -450, -416, -450, -506, -506, -506, AllMotion},
+        {-506, -450, -416, -450, -520, -506, -506, AllMotion},
+        {-506, -450, -416, -450, -416, -506, -506, Idle},
+        {-506, -416, -416, -416, -416, -506, -416, Moving},
+        {-506, -306, -416, -306, -306, -506, -306, AllMotion},
+        {-506,  960, -416,  960,  960, -506,  960, AllMotion},
+        {-506,  960, -416,  960, -416, -506, -506, Idle},
+        {-506,  960, -416,  960, -450, -506, -506, Idle},
+        {-416,  960, -506,  960, -450, -416, -450, AllMotion},
+        {-416,  960, -506,  960, -506, -416, -416, AllMotion},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        const struct Refresh c = cases[i];
+        for (unsigned motion = Idle; motion <= Gliding; motion <<= 1) {
+            if (!(c.motion & motion)) continue;
+            list.held = list.gliding = NO;
+            list.contentOffset = CGPointMake(0, c.earlier);
+            list.headerInset = header.accessoryHeight - c.earlier;
+            [page viewWillLayoutSubviews];
+            list.held = motion == Tracking;
+            list.gliding = motion == Gliding;
+            // Repeat without resetting the page; only the second cycle has an intervening layout.
+            for (int cycle = 0; cycle < 2; cycle++) {
+                list.contentOffset = CGPointMake(0, c.start);
+                list.headerInset = header.accessoryHeight - c.inForce;
+                [page viewWillLayoutSubviews];
+                HARNESS_CHECK(list.contentOffset.y == c.firstResult);
+                list.contentOffset = CGPointMake(0, c.offset);
+                if (cycle) [page viewWillLayoutSubviews];
+                list.headerInset = header.accessoryHeight - c.newRest;
+                [page viewWillLayoutSubviews];
+                HARNESS_CHECK(list.contentOffset.y == c.expected);
+            }
+        }
+    }
+    list.held = list.gliding = NO;
+    list.headerInset = 640;
+    list.contentOffset = CGPointMake(0, -506);
+    header.accessoryHeight = 0;
+    [page viewWillLayoutSubviews];
+    HARNESS_CHECK(list.contentOffset.y == -640);
+    header.accessoryHeight = 134;
+    [page viewWillLayoutSubviews];
+    HARNESS_CHECK(list.contentOffset.y == -506);
+    // The inset moved the old rest first; FTP measures the accessory again in layout.
+    list.headerInset = 550;
+    list.contentOffset = CGPointMake(0, -416);
+    header.accessoryHeight = 110;
+    header.finalAccessoryHeight = @130;
+    [page viewWillLayoutSubviews];
+    HARNESS_CHECK(list.contentOffset.y == -420);
+    list.headerInset = 640;
+    [page viewWillLayoutSubviews];
+    HARNESS_CHECK(list.contentOffset.y == -510);
 }
-@end
 
 static void checkFindRelease(UIView *page, dispatch_block_t done) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -289,8 +401,30 @@ static void checkNestedToolbar(UIView *host, BOOL enabled) {
     CGFloat edge = page.safeAreaInsets.top + 44;
     UIView *toolbar = [[Toolbar alloc] initWithFrame:CGRectMake(0, edge+32, 320, 32)];
     [list addSubview:toolbar];
-    UIView *row = [[ToolbarRow alloc] initWithFrame:toolbar.bounds];
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    layout.scrollDirection = UICollectionViewScrollDirectionHorizontal;
+    layout.itemSize = CGSizeMake(80, 32);
+    layout.minimumLineSpacing = 8;
+    ToolbarRow *row = [[ToolbarRow alloc] initWithFrame:toolbar.bounds collectionViewLayout:layout];
+    row.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [row registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"chip"];
+    [row registerClass:SortCell.class forCellWithReuseIdentifier:@"sort"];
+    UIButton *headerSort = [UIButton new];
+    headerSort.hidden = YES;
+    [page addSubview:headerSort];
+    SGRPlaylistTakeSort(page, headerSort);
+    row.dataSource = row;
     [toolbar addSubview:row];
+    [row layoutIfNeeded];
+    HARNESS_CHECK(row.contentSize.width - row.bounds.size.width == 200);
+    row.contentOffset = CGPointMake(200, 0);
+    [row layoutIfNeeded];
+    UICollectionViewCell *sort = [row cellForItemAtIndexPath:[NSIndexPath indexPathForItem:sortItem inSection:0]];
+    HARNESS_CHECK(sort.alpha == 1 && sort.userInteractionEnabled && CGAffineTransformIsIdentity(sort.transform));
+    HARNESS_CHECK([[toolbar hitTest:[row convertPoint:sort.center toView:toolbar] withEvent:nil] isKindOfClass:PlaylistSortToolbar.class]);
+    UICollectionViewCell *last = [row cellForItemAtIndexPath:[NSIndexPath indexPathForItem:5 inSection:0]];
+    HARNESS_CHECK(row.bounds.size.width == 320 && row.contentSize.width == 520 && CGAffineTransformIsIdentity(last.transform));
+    HARNESS_CHECK(row.contentOffset.x == 200 && last && CGRectContainsRect(toolbar.bounds, [last convertRect:last.bounds toView:toolbar]));
     list.contentOffset = CGPointMake(0, 48);
     HARNESS_CHECK(fabs(row.layer.opacity-(enabled ? 0.5 : 1)) < 0.001 && row.userInteractionEnabled);
     toolbar.frame = CGRectOffset(toolbar.frame, 0, 32);
@@ -298,6 +432,23 @@ static void checkNestedToolbar(UIView *host, BOOL enabled) {
     HARNESS_CHECK(row.layer.opacity == (enabled ? 0 : 1) && row.userInteractionEnabled == !enabled);
     list.contentOffset = CGPointZero;
     HARNESS_CHECK(row.layer.opacity == 1 && row.userInteractionEnabled);
+#if !LEGACY_LIST
+    if (enabled) {
+        UICollectionViewCell *closed = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(0, 0, 320, 0)];
+        closed.clipsToBounds = YES;
+        toolbar.accessibilityIdentifier = SGRPlaylistCurationIdentifier;
+        [page addSubview:closed];
+        [closed addSubview:toolbar];
+        [row setNeedsLayout];
+        [row layoutIfNeeded];
+        HARNESS_CHECK(row.bounds.size.width == 520);
+        toolbar.accessibilityIdentifier = nil;
+        [list addSubview:toolbar];
+        [row setNeedsLayout];
+        [row layoutIfNeeded];
+        HARNESS_CHECK(row.bounds.size.width == 320 && row.contentSize.width - row.bounds.size.width == 200);
+    }
+#endif
     [page removeFromSuperview];
 }
 
@@ -830,6 +981,11 @@ static void checkDrawnCovers(UIView *host) {
 __attribute__((objc_runtime_name("Toolbar_ChipKit.ToolbarChipControl")))
 @interface ToolbarChip : UIView @end
 @implementation ToolbarChip @end
+@interface _TtC28CollectionSongs_PlaylistImpl24HorizontalEdgeFadingView : UIView @end
+@implementation _TtC28CollectionSongs_PlaylistImpl24HorizontalEdgeFadingView @end
+__attribute__((objc_runtime_name("_TtC28CollectionSongs_PlaylistImplP33_894BD2856A50CDA1F47031F23BF98EB226ReadableChipsContainerView")))
+@interface ReadableChips : UIView @end
+@implementation ReadableChips @end
 @interface _TtCE15Encore_ChipsKitO16EncoreFoundation6Encore15NestedChipsView : UIView @end
 @implementation _TtCE15Encore_ChipsKitO16EncoreFoundation6Encore15NestedChipsView @end
 @interface _TtCE15Encore_ChipsKitO16EncoreFoundation6Encore14NestedChipView : UIView @end
@@ -848,7 +1004,10 @@ static void checkGlass(UIView *host) {
     UIView *toolbar = [[ToolbarChip alloc] initWithFrame:CGRectMake(0, 80, 80, 32)];
     [page.view addSubview:toolbar];
     UIView *row = [[_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore15NestedChipsView alloc] initWithFrame:CGRectMake(0, 120, 300, 32)];
-    [page.view addSubview:row];
+    UIView *container = [[ReadableChips alloc] initWithFrame:row.frame];
+    [page.view addSubview:container];
+    row.frame = container.bounds;
+    [container addSubview:row];
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:row.bounds];
     [row addSubview:scroll];
     UIView *item = [[_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore14NestedChipView alloc] initWithFrame:toolbar.bounds];
@@ -861,6 +1020,16 @@ static void checkGlass(UIView *host) {
     [row setNeedsLayout];
     [row layoutIfNeeded];
     BOOL enabled = [NSUserDefaults.standardUserDefaults boolForKey:SGRKeyPlaylistGlassChips];
+    UIView *legacy = [_TtC28CollectionSongs_PlaylistImpl24HorizontalEdgeFadingView new];
+    [page.view addSubview:legacy];
+    CALayer *cutouts = [CALayer layer];
+    row.layer.mask = cutouts;
+    for (UIView *wrapper in @[legacy, container]) {
+        wrapper.layer.mask = [CAGradientLayer layer];
+        [wrapper layoutSubviews];
+        HARNESS_CHECK((wrapper.layer.mask == nil) == enabled);
+    }
+    HARNESS_CHECK(row.layer.mask == cutouts);
     HARNESS_CHECK(SGRIsGlassShape(toolbar.subviews.firstObject) == (enabled && !SGEnabled(SGRKeyPlaylistHideCuration)));
     HARNESS_CHECK(SGRIsGlassShape(chip.subviews.firstObject) == enabled);
     pill.backgroundColor = UIColor.greenColor;
@@ -894,6 +1063,7 @@ static void checkGlass(UIView *host) {
         exit(0);
     }
 #endif
+    checkHeaderRefresh();
     checkNestedToolbar(self.view, enabled);
     if (!enabled) {
         PlaylistController *controller = [PlaylistController new];

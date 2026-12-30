@@ -53,11 +53,10 @@
 // The picture under the video, or the whole of a still, and the share of the width the view draws it tall.
 - (void)takePicture:(UIImage *)picture aspect:(CGFloat)aspect {
     _aspect = aspect;
-    _foot.colors = footColors(picture.CGImage);
-    _veilRow = veilRow(picture.CGImage);
+    _veilRow = _inCover ? nil : veilRow(picture.CGImage);
+    _foot.colors = _veilRow ? footColorsOf(_veilRow) : nil;
     _veilFor = CGRectZero;
     _still.contents = (__bridge id)picture.CGImage;
-    _softPicture.contents = _still.contents;
     [self setNeedsLayout];
 }
 
@@ -73,16 +72,22 @@
 }
 
 - (void)stagePoster:(UIImage *)poster {
+    _framingPoster = poster;
+    _framedSize = CGSizeZero;
     CGFloat aspect = poster.size.height / poster.size.width;
     if (!_inCover && aspect <= kSquareAspect) aspect = kStillLeastAspect;
     [self takePicture:poster aspect:aspect];
     if (_inCover) {
         // The cover's own picture: nothing over it to keep readable, and nothing under it to fade into.
         _still.mask = nil;
-        _foot.hidden = _dim.hidden = _deepen.hidden = _seamBlur.hidden = _soft.hidden = _adjust.hidden = _adjustLift.hidden = YES;
+        _foot.hidden = _dim.hidden = _deepen.hidden = _soft.hidden = _adjust.hidden = _adjustLift.hidden = YES;
         return;
     }
     [self measurePoster:poster];
+}
+
+- (BOOL)canStartFile {
+    return !_stopped && !_file;
 }
 
 - (void)startFile:(NSURL *)file {

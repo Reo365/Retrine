@@ -15,9 +15,11 @@
 "album.queue.timeout" = "Wczytywanie albumu w Spotify trwało zbyt długo. Spróbuj ponownie.";
 "album.queue.unconfirmed" = "Spotify nie potwierdził dodania albumu do kolejki. Sprawdź kolejkę przed ponowną próbą.";
 "album.search" = "Tytuł utworu lub wykonawca";
+"album.search.downloaded" = "Pobrano";
 "album.search.like" = "Dodaj do Polubionych utworów";
 "album.search.menu_failed" = "Nie można otworzyć opcji utworu. Spróbuj użyć ⋯ obok utworu na albumie.";
 "album.search.order" = "Kolejność utworów";
+"album.search.saved" = "Zapisano w bibliotece";
 "bulk.all_saved" = "Wszystkie utwory mają już zapisane tłumaczenie w tym języku.";
 "bulk.auth" = "Tłumacz odmówił dostępu. Sprawdź klucz API lub konto.";
 "bulk.busy" = "Usługa jest nadal zajęta. Spróbuj ponownie później.";
@@ -364,6 +366,11 @@
 "folderphoto.remove" = "Usuń zdjęcie";
 "folderphoto.replace" = "Zastąp zdjęcie";
 "folderphoto.title" = "Zdjęcie folderu";
+"framing.adjust" = "Dostosuj położenie i kadr…";
+"framing.failed" = "Nie udało się zapisać kadru.";
+"framing.fit" = "Dopasuj";
+"framing.hint" = "Przeciągnij, aby przesunąć. Zbliż lub rozsuń dwa palce, aby zmienić powiększenie. Stuknij dwukrotnie, aby powiększyć lub przywrócić widok.";
+"framing.zoom" = "Powiększenie";
 "home.welcome.afternoon" = "Dzień dobry";
 "home.welcome.back" = "Witaj ponownie";
 "home.welcome.evening" = "Dobry wieczór";
@@ -666,6 +673,8 @@
 "settings.album.hide.related_videos.title" = "Powiązane teledyski";
 "settings.album.hide.you_might_like.title" = "To też może Ci się spodobać";
 "settings.album.hide_track_artists.title" = "Powtórzeni wykonawcy przy utworach";
+"settings.album.neutral_playing_track.subtitle" = "Wyróżnia wiersz odtwarzanego utworu bez koloru akcentu i pasków odtwarzania";
+"settings.album.neutral_playing_track.title" = "Neutralny odtwarzany utwór";
 "settings.album.notes.off" = "Wył.";
 "settings.album.notes.open" = "Przeczytaj pełny opis albumu";
 "settings.album.notes.title" = "Opisy albumów";
@@ -690,6 +699,7 @@
 "settings.album.resting_covers.subtitle" = "Po jednej po zatrzymaniu przewijania lub pisania, tylko przez Wi-Fi";
 "settings.album.resting_covers.title" = "Animowane okładki na ekranie Głównym i w Szukaniu";
 "settings.album.search" = "Pociągnij w dół, aby wyszukać utwory";
+"settings.album.search_badges" = "Oznacz pobrane i zapisane utwory w wynikach wyszukiwania";
 "settings.album.search_button" = "Pokaż przycisk wyszukiwania";
 "settings.album.search_hint" = "Pociągnij w dół na górze albumu lub EP, aby wyszukać po tytule utworu lub wykonawcy, w tym wykonawcach gościnnych.";
 "settings.album.title" = "Albumy";
@@ -950,6 +960,7 @@
 "settings.artist.disc.mixtape" = "Mixtape";
 "settings.artist.disc.mixtapes" = "Mixtape’y";
 "settings.artist.disc.partial" = "Przeszukano tylko część utworów i współprac.";
+"settings.artist.disc.reorder" = "Zmień kolejność";
 "settings.artist.disc.reset" = "Resetuj szczegóły wydania";
 "settings.artist.disc.reset_order" = "Resetuj kolejność wydań wykonawcy";
 "settings.artist.disc.select_releases" = "Wybierz wydania";
@@ -1071,6 +1082,8 @@
 "settings.artist.releases.compact" = "Kompaktowy";
 "settings.artist.releases.details" = "Szczegóły wydania";
 "settings.artist.releases.both" = "Data i typ";
+"settings.artist.releases.scope" = "Tylko w pełnej dyskografii i sekcji „Na albumie”. Podgląd na profilu wykonawcy nadal pokazuje datę wydania.";
+"settings.artist.releases.type_year" = "Typ • Rok";
 "settings.artist.releases.latest" = "Najnowsze wydania";
 "settings.artist.share_in_header.title" = "Przycisk udostępniania w nagłówku";
 "settings.artist.spotify_own.header" = "Elementy Spotify";
@@ -2987,6 +3000,7 @@
 "settings.mod.backup.import_confirm.alert.message" = "Twoje ustawienia zostaną zastąpione tymi z pliku wyeksportowanego z wersji %@. Wszystko, czego w nim nie ma, wraca do wartości domyślnych, z wyjątkiem presetów audio: te z pliku są dodawane, zastępując te o tej samej nazwie, a Twoje zostają. Spotify uruchomi się ponownie.";
 "settings.mod.backup.import_confirm.alert.title" = "Zaimportować ustawienia?";
 "settings.mod.backup.invalid_file.alert.message" = "Wybierz plik utworzony przez „Eksportuj ustawienia”.";
+"settings.mod.backup.too_large" = "Kopia zapasowa przekracza limit importu wynoszący 5 MiB.";
 "settings.mod.backup.invalid_file.alert.title" = "To nie jest plik ustawień";
 "settings.mod.capture.copy" = "Kopiuj podsumowanie";
 "settings.mod.capture.issue" = "Otwórz zgłoszenie na GitHubie";
@@ -3165,7 +3179,7 @@ Przeniesione z niego na stronę Premium, reklamy i prywatność: Ukryj reklamy (
 "settings.nowplayingbar.save_button.title" = "Przycisk zapisywania";
 "settings.nowplayingbar.two_lines_info.title" = "Dwa wiersze informacji o utworze";
 "settings.nowplayingbar.video_miniplayer.title" = "Wideo w miniodtwarzaczu";
-"settings.onboarding.ads.note" = "Trzy przełączniki z Premium, reklamy i prywatność, stosowane po ponownym uruchomieniu; wyłączone pozostawiają wszystko bez zmian. Udawanie Premium jest nieprzetestowane i może skończyć się wymuszonym wylogowaniem; konto Premium nic na nim nie zyskuje. Tryb offline, jakość dźwięku i sesje pozostają po stronie serwera.";
+"settings.onboarding.ads.note" = "Jeśli zmienisz tę opcję, po ponownym uruchomieniu wszystkie trzy przełączniki w sekcji „Premium, reklamy i prywatność” zostaną włączone lub wyłączone. Udawanie Premium jest nieprzetestowane i może skończyć się wymuszonym wylogowaniem; konto Premium nic na nim nie zyskuje. Tryb offline, jakość dźwięku i sesje pozostają po stronie serwera.";
 "settings.onboarding.ads.offers" = "Bez reklam, bez ofert Premium i z udawanym Premium.";
 "settings.onboarding.ads.title" = "Bez reklam";
 "settings.onboarding.look.heading" = "Wybierz swój wygląd.";
@@ -4817,7 +4831,6 @@ Przeniesione z niego na stronę Premium, reklamy i prywatność: Ukryj reklamy (
 "settings.tabbar.item.hint_toggle" = "Pokazuje lub ukrywa kartę";
 "settings.tabbar.item.show_format.a11y" = "Pokaż na pasku: %@";
 "settings.tabbar.item.shown.a11y" = "Widoczne";
-"settings.tabbar.keyboard" = "Otwieraj klawiaturę w Szukaj";
 "settings.tabbar.labels.icons_and_names" = "Ikony i nazwy";
 "settings.tabbar.labels.icons_only" = "Tylko ikony";
 "settings.tabbar.legacy.apart" = "Tylko ostatnia widoczna karta jest wyświetlana osobno. Pozostałe zostają na głównym pasku; zapisana kolejność jest zachowana.";
@@ -5509,14 +5522,14 @@ Przeniesione z niego na stronę Premium, reklamy i prywatność: Ukryj reklamy (
 "sponsorblock.vote_unknown_note" = "Nie wiadomo, czy głos dotarł.";
 
 "settings.mod.update.show_betas" = "Pokaż wersje beta";
-"update.ota.consent" = "Instalacja lokalna wymaga zaufanego certyfikatu głównego. Zapisanie profilu tworzy na tym urządzeniu certyfikat dla lokalnego HTTPS. Pełne zaufanie dotyczy całego urządzenia. Kontynuuj tylko wtedy, gdy rozumiesz tę zmianę. Aby pominąć konfigurację, udostępnij podpisany plik IPA.";
-"update.ota.guide" = "Zapisz w Plikach, a następnie otwórz tam profil. W Ustawienia → Ogólne → VPN i zarządzanie urządzeniami zainstaluj tylko „%@”. W Ogólne → To urządzenie → Ustawienia zaufania certyfikatów włącz pełne zaufanie dla tej nazwy. Wróć tutaj i sprawdź zaufanie. Usuń profil, gdy nie będzie już potrzebny.";
-"update.ota.install" = "Sprawdź zaufanie i poproś o instalację";
+"update.ota.certificate" = "Nie udało się pobrać lub zweryfikować certyfikatu instalacji. Sprawdź połączenie z internetem i spróbuj ponownie lub udostępnij podpisany plik IPA.";
+"update.ota.checking" = "Sprawdzanie połączenia na potrzeby instalacji lokalnej…";
+"update.ota.install" = "Zainstaluj na tym urządzeniu";
 "update.ota.ready" = "Plik IPA jest podpisany. Poproś o instalację przez tymczasowy serwer HTTPS na tym urządzeniu lub udostępnij plik.";
 "update.ota.requested" = "Żądanie wysłane, niepotwierdzone. Pozostaw ten ekran otwarty podczas przesyłania. Sprawdź ekran główny, aby zobaczyć instalację. Gotowe zatrzymuje udostępnianie lokalne.";
-"update.ota.setup" = "Zapisz profil zaufania";
 "update.ota.share" = "Udostępnij podpisany IPA";
 "update.ota.unavailable" = "Instalacja lokalna jest niedostępna lub żądanie wygasło. Sprawdź ekran główny przed ponowną próbą lub udostępnij podpisany IPA.";
+"update.ota.unreachable" = "Nie udało się nawiązać bezpiecznego połączenia z local.retrine.app na tym urządzeniu. Wypróbuj inną sieć lub sprawdź filtry DNS. Możesz też udostępnić podpisany plik IPA.";
 "updater.add" = "Dodaj certyfikat";
 "updater.adhoc" = "Ad Hoc";
 "updater.beta" = "Beta";

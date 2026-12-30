@@ -1,4 +1,4 @@
-// The Saved in sheet as a Mac Catalyst app; no simulator: SaveFolderGlass.x and SGRPlainCheck.x (through Logos) run
+// The Saved in sheet as a Mac Catalyst app; no simulator: SaveFolderGlass.x, SGRPlainCheck.x and SGRAmoled.x run
 // over stand-ins matching the live 13pro FLEX tree (modal dimming sibling + UIDropShadowView + sheet-view -> dark wash
 // wrapper -> ATPContainerViewController / ATPContainerView with top bar Cancel/Done/NewPlaylistButton -> ATPMainView
 // with SPTEncoreLabel header, ManageDefaultsButton, search bar, ATPTableView + SPTEncoreTableViewCell + Encore.ImageView
@@ -18,13 +18,16 @@
 #import "Core/SGGlass.h"
 #import "Core/SGUIMode.h"
 #import "Core/SGPowerMode.h"
+#import "Core/SGViewTree.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRMotionPolicy.h"
 #import "Redesigned/Kit/SGRRefinements.h"
+#import "Settings/SGSavedBadge.h"
 #import "Redesigned/Kit/SGRSurface.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
+#import "Redesigned/Pages/SavedInSheet.h"
 #import "../harness-wait.h"
 
 static NSUInteger sg_checks;
@@ -84,10 +87,11 @@ const CGFloat SGRRadiusCover = 8;
 const CGFloat SGRSideMargin = 16;
 const CGFloat SGRRadiusThumb = 6;
 const CGFloat SGRGlassCircleSize = 44;
+static UIColor *sg_accent;
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:sg_contrast ? 0.80 : 0.65]; }
 UIColor *SGRTertiary(void) { return [UIColor colorWithWhite:1 alpha:sg_contrast ? 0.60 : 0.40]; }
-UIColor *SGRAccent(void) { return [UIColor colorWithRed:1 green:0.2 blue:0.3 alpha:1]; }
+UIColor *SGRAccent(void) { return sg_accent ?: [UIColor colorWithRed:1 green:0.2 blue:0.3 alpha:1]; }
 UIColor *SGRSolidGlassFill(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
 UIColor *SGRHairline(void) { return [UIColor colorWithWhite:1 alpha:sg_contrast ? 0.20 : 0.12]; }
 UIFont *SGMonospacedDigitsFont(UIFont *font) { return [UIFont monospacedDigitSystemFontOfSize:font.pointSize weight:UIFontWeightRegular]; }
@@ -290,15 +294,37 @@ void **mockCheckAltFillAddressor(void) { return &mockCheckAltFill; }
 
 @interface _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView : UIView
 @property (nonatomic, strong) UIView *header;
+@property (nonatomic, strong) UIView *siblingSearchContainer;
 @property (nonatomic, strong) UITableView *list;
 @property (nonatomic, strong) _TtC34PlaylistCuration_AddToPlaylistImpl17ATPDoneButtonView *doneView;
+@property (nonatomic) CGFloat headerTop, headerHeight;
+@property (nonatomic) BOOL headerInsideList, listStartsAtZero;
+@property (nonatomic) NSUInteger layoutPasses;
 @end
 @implementation _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _headerTop = 48;
+    _headerHeight = 32;
+    return self;
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat headerTop = 48, headerHeight = 32, doneHeight = 98;
-    self.header.frame = CGRectMake(0, headerTop, self.bounds.size.width, headerHeight);
-    self.list.frame = CGRectMake(0, headerTop + headerHeight, self.bounds.size.width, self.bounds.size.height - headerTop - headerHeight);
+    self.layoutPasses++;
+    CGFloat headerTop = self.headerTop, headerHeight = self.headerHeight, doneHeight = 98;
+    CGFloat y = headerTop;
+    if (self.header && !self.headerInsideList) {
+        self.header.frame = CGRectMake(0, y, self.bounds.size.width, headerHeight);
+        y += headerHeight;
+    }
+    if (self.siblingSearchContainer && !self.siblingSearchContainer.hidden) {
+        CGFloat searchHeight = 44;
+        self.siblingSearchContainer.frame = CGRectMake(0, y, self.bounds.size.width, searchHeight);
+        y += searchHeight;
+    }
+    CGFloat listY = self.listStartsAtZero ? 0 : y;
+    if (self.list.translatesAutoresizingMaskIntoConstraints)
+        self.list.frame = CGRectMake(0, listY, self.bounds.size.width, self.bounds.size.height - listY);
     self.doneView.frame = CGRectMake(0, self.bounds.size.height - doneHeight, self.bounds.size.width, doneHeight);
 }
 @end
@@ -306,16 +332,26 @@ void **mockCheckAltFillAddressor(void) { return &mockCheckAltFill; }
 @interface _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView : UIView
 @property (nonatomic, strong) UIControl *cancelButton, *doneTopButton, *topNewPlaylistButton;
 @property (nonatomic, strong) _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *mainView;
+@property (nonatomic) CGFloat mainTop;
+@property (nonatomic) NSUInteger layoutPasses;
 @end
 @implementation _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _mainTop = 24;
+    return self;
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
+    self.layoutPasses++;
     CGFloat width = self.bounds.size.width;
     BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     self.cancelButton.frame = rtl ? CGRectMake(width - 16 - 48, 24, 48, 32) : CGRectMake(16, 24, 48, 32);
     self.doneTopButton.frame = rtl ? CGRectMake(16, 24, 48, 32) : CGRectMake(width - 16 - 48, 24, 48, 32);
-    self.topNewPlaylistButton.frame = rtl ? CGRectMake(16, 24, 96, 32) : CGRectMake(width - 16 - 96, 24, 96, 32);
-    self.mainView.frame = CGRectMake(0, 24, width, self.bounds.size.height - 24);
+    if (self.topNewPlaylistButton.translatesAutoresizingMaskIntoConstraints)
+        self.topNewPlaylistButton.frame = rtl ? CGRectMake(16, 24, 96, 32) : CGRectMake(width - 16 - 96, 24, 96, 32);
+    if (self.mainView.superview == self)
+        self.mainView.frame = CGRectMake(0, self.mainTop, width, self.bounds.size.height - self.mainTop);
 }
 @end
 
@@ -324,9 +360,31 @@ void **mockCheckAltFillAddressor(void) { return &mockCheckAltFill; }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; }
 @end
 
-@interface _TtC34PlaylistCuration_AddToPlaylistImpl12ATPTableView : UITableView @end
+@interface _TtC34PlaylistCuration_AddToPlaylistImpl12ATPTableView : UITableView
+@property (nonatomic) NSUInteger visibleReads;
+@property (nonatomic) NSUInteger layoutPasses;
+@property (nonatomic) CGFloat automaticBottomInset;
+@property (nonatomic) NSUInteger spacingWrites;
+@end
 @implementation _TtC34PlaylistCuration_AddToPlaylistImpl12ATPTableView
-- (void)layoutSubviews { [super layoutSubviews]; }
+- (void)setContentInset:(UIEdgeInsets)inset {
+    self.spacingWrites++;
+    [super setContentInset:inset];
+}
+- (void)setTableFooterView:(UIView *)footer {
+    self.spacingWrites++;
+    [super setTableFooterView:footer];
+}
+- (UIEdgeInsets)adjustedContentInset {
+    UIEdgeInsets insets = super.adjustedContentInset;
+    insets.bottom += self.automaticBottomInset;
+    return insets;
+}
+- (NSArray<UITableViewCell *> *)visibleCells {
+    self.visibleReads++;
+    return super.visibleCells;
+}
+- (void)layoutSubviews { [super layoutSubviews]; self.layoutPasses++; }
 @end
 
 @interface SPTEncoreTableViewCell : UITableViewCell @end
@@ -544,6 +602,7 @@ static UIButton *makeAddToButton(UIView **animationOut) {
 @property (nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *sections;
 @property (nonatomic, strong) UIView *divider, *dividerLine, *searchHeader, *searchLine;
 @property (nonatomic, strong) UITextField *searchField;
+@property (nonatomic) BOOL hideSearchHeader;
 @end
 @implementation SGHarnessList
 - (instancetype)init {
@@ -566,6 +625,9 @@ static UIButton *makeAddToButton(UIView **animationOut) {
     return self;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }
+- (NSString *)itemIdentifierForIndexPath:(NSIndexPath *)path {
+    return self.sections[path.section][path.row][@"uri"];
+}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.sections[section].count; }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     SGHarnessCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row" forIndexPath:path];
@@ -573,9 +635,13 @@ static UIButton *makeAddToButton(UIView **animationOut) {
     return cell;
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-    return section == 0 ? self.searchHeader : self.divider;
+    if (section == 0) return self.hideSearchHeader ? nil : self.searchHeader;
+    return self.divider;
 }
-- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section { return section == 0 ? 52 : 17; }
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    if (section == 0) return self.hideSearchHeader ? 0 : 52;
+    return 17;
+}
 @end
 
 #pragma mark - checks
@@ -628,8 +694,8 @@ static SGHarnessPalette *expectedPalette(void) {
 static UIUserInterfaceStyle expectedStyle(void) {
     SGHarnessPalette *p = expectedPalette();
     if (p) return p.style;
-    if ([sg_mode isEqualToString:@"legacy"]) return UIUserInterfaceStyleDark;
-    return sg_lightSystem ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+    // Unthemed Spotify is always dark regardless of iOS system appearance.
+    return UIUserInterfaceStyleDark;
 }
 static UIColor *expectedAccent(void) { return expectedPalette().accent ?: SGRAccent(); }
 static UIColor *expectedPrimary(void) {
@@ -660,6 +726,23 @@ static CGFloat colorLuminance(UIColor *color) {
     }
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+static CGFloat linearizeChannel(CGFloat c) {
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+static CGFloat wcagLuminance(UIColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 0;
+        if ([color getWhite:&w alpha:&a]) r = g = b = w;
+    }
+    return 0.2126 * linearizeChannel(MAX(0, MIN(1, r))) +
+           0.7152 * linearizeChannel(MAX(0, MIN(1, g))) +
+           0.0722 * linearizeChannel(MAX(0, MIN(1, b)));
+}
+static CGFloat wcagContrast(UIColor *a, UIColor *b) {
+    CGFloat la = wcagLuminance(a), lb = wcagLuminance(b);
+    return (MAX(la, lb) + 0.05) / (MIN(la, lb) + 0.05);
+}
 static UIColor *expectedContrastInk(UIColor *fill) {
     return colorLuminance(fill) > 0.5 ? UIColor.blackColor : UIColor.whiteColor;
 }
@@ -671,7 +754,11 @@ static void checkReadableAgainstBacking(UIColor *ink, UIUserInterfaceStyle backi
         CHECK(lum >= 0.50, @"%@: dark-on-dark ink (lum=%.2f) over dark backing", what, lum);
     }
 }
-
+static void checkAccentContrast(UIColor *accent, UIColor *backing, CGFloat minRatio, NSString *what) {
+    CGFloat ratio = wcagContrast(accent, backing);
+    CHECK(ratio >= minRatio, @"%@: accent %@ contrast %.2f:1 against %@ below %.1f:1",
+          what, accent, ratio, backing, minRatio);
+}
 static void expectedIndicator(BOOL saved, CGFloat plainSize, NSString **symbolOut, CGFloat *sizeOut, UIImageSymbolWeight *weightOut, UIColor **tintOut) {
     if ([sg_mark isEqualToString:@"plain"]) {
         *symbolOut = saved ? @"checkmark" : @"plus";
@@ -858,7 +945,7 @@ typedef struct {
 
 static NSUInteger sg_cancelTapCount, sg_doneTapCount;
 
-static SGHarnessSheet makeSheetWithSections(UIWindow *window, NSArray<NSArray<NSDictionary *> *> *sections) {
+static SGHarnessSheet buildSheet(UIWindow *window, NSArray<NSArray<NSDictionary *> *> *sections, BOOL attach) {
     SGHarnessSheet sheet = {0};
     sg_cancelTapCount = 0;
     sg_doneTapCount = 0;
@@ -871,7 +958,7 @@ static SGHarnessSheet makeSheetWithSections(UIWindow *window, NSArray<NSArray<NS
     }
 
     UIView *transitionView = [[SGHarnessTransitionView alloc] initWithFrame:root.bounds];
-    [root addSubview:transitionView];
+    if (attach) [root addSubview:transitionView];
 
     UIView *dimmingView = [[UIView alloc] initWithFrame:transitionView.bounds];
     dimmingView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
@@ -999,6 +1086,10 @@ static SGHarnessSheet makeSheetWithSections(UIWindow *window, NSArray<NSArray<NS
     sheet.cancelTaps = &sg_cancelTapCount;
     sheet.doneTaps = &sg_doneTapCount;
     return sheet;
+}
+
+static SGHarnessSheet makeSheetWithSections(UIWindow *window, NSArray<NSArray<NSDictionary *> *> *sections) {
+    return buildSheet(window, sections, YES);
 }
 
 static SGHarnessSheet makeSheet(UIWindow *window) {
@@ -1303,6 +1394,8 @@ static void checkSheetSurface(SGHarnessSheet sheet, NSString *pass) {
           @"%@: modal dimming view outside sheet was altered", pass);
 }
 
+static void checkNamesakes(UIWindow *window, BOOL rtl, BOOL withIdentifiers);
+
 static void checkSheet(UIWindow *window, BOOL rtl) {
     sg_lightSystem = NO;
     window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -1444,8 +1537,8 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
         checkTopBarAndSearch(sheet, rtl, YES, [pass stringByAppendingString:@" LPM-off-stationary"]);
 
         // Stationary Thermal Optimized Mode transition via SGOptimizedModeDidChange.
-        sg_thermalState = NSProcessInfoThermalStateFair;
-        CHECK(SGOptimizedModeActive(), @"%@: elevated thermal state did not activate optimized mode", pass);
+        sg_thermalState = NSProcessInfoThermalStateSerious;
+        CHECK(SGOptimizedModeActive(), @"%@: serious thermal state did not activate optimized mode", pass);
         [NSNotificationCenter.defaultCenter postNotificationName:SGOptimizedModeDidChange object:nil];
         checkSheetSurface(sheet, [pass stringByAppendingString:@" thermal-stationary"]);
         sg_thermalState = NSProcessInfoThermalStateNominal;
@@ -1464,15 +1557,23 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
         checkTopBarAndSearch(sheet, rtl, YES, [pass stringByAppendingString:@" legacy-RT-off"]);
     }
 
-    // Light system interface style (no custom theme): modern uses Light Liquid Glass + dark ink;
-    // legacy keeps dark backing + light readable ink (B3).
+    // Unthemed iOS System Light Mode (issue #425): both modern and legacy stay dark-backed with readable ink
+    // and readable default neon green (#37F200) accent instead of turning light gray with low-contrast green.
     sg_lightSystem = YES;
+    sg_accent = [UIColor colorWithRed:0x37 / 255.0 green:0xF2 / 255.0 blue:0.0 alpha:1];
     window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     layOut(sheet);
-    checkSheetSurface(sheet, [pass stringByAppendingString:@" light-system"]);
-    checkTopBarAndSearch(sheet, rtl, YES, [pass stringByAppendingString:@" light-system"]);
-    checkRows(sheet.list, sheet.data, rtl, @"light-system");
-    checkDivider(sheet.data, [pass stringByAppendingString:@" light-system"]);
+    checkSheetSurface(sheet, [pass stringByAppendingString:@" unthemed-light-system"]);
+    checkTopBarAndSearch(sheet, rtl, YES, [pass stringByAppendingString:@" unthemed-light-system"]);
+    checkRows(sheet.list, sheet.data, rtl, @"unthemed-light-system");
+    checkDivider(sheet.data, [pass stringByAppendingString:@" unthemed-light-system"]);
+    UIColor *darkGlassRef = [UIColor colorWithRed:0x1F / 255.0 green:0x1F / 255.0 blue:0x1F / 255.0 alpha:1];
+    CHECK(sheet.sheetView.overrideUserInterfaceStyle == UIUserInterfaceStyleDark &&
+          sheet.container.overrideUserInterfaceStyle == UIUserInterfaceStyleDark,
+          @"%@: unthemed sheet under iOS Light Mode did not pin Dark override style", pass);
+    checkAccentContrast(sheet.action.textColor, darkGlassRef, 4.5, [pass stringByAppendingString:@" unthemed-light-sys NewPlaylist"]);
+    checkAccentContrast(sheet.manageLabel.textColor, darkGlassRef, 4.5, [pass stringByAppendingString:@" unthemed-light-sys Manage"]);
+    sg_accent = nil;
     sg_lightSystem = NO;
     window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     layOut(sheet);
@@ -1501,7 +1602,7 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
     lightTheme.primary = [UIColor colorWithRed:0.08 green:0.09 blue:0.11 alpha:1];
     lightTheme.secondary = [UIColor colorWithRed:0.32 green:0.35 blue:0.40 alpha:1];
     lightTheme.tertiary = [UIColor colorWithRed:0.50 green:0.53 blue:0.58 alpha:1];
-    lightTheme.accent = [UIColor colorWithRed:0.96 green:0.22 blue:0.30 alpha:1];
+    lightTheme.accent = [UIColor colorWithRed:0.72 green:0.10 blue:0.18 alpha:1];
     lightTheme.hairline = [UIColor colorWithRed:0.08 green:0.09 blue:0.11 alpha:0.14];
     lightTheme.glass = [UIColor colorWithRed:0.91 green:0.93 blue:0.96 alpha:1];
     lightTheme.card = [UIColor colorWithRed:0.97 green:0.98 blue:1.00 alpha:1];
@@ -1519,7 +1620,7 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
     darkPanel.primary = UIColor.whiteColor;
     darkPanel.secondary = [UIColor colorWithWhite:1 alpha:0.65];
     darkPanel.tertiary = [UIColor colorWithWhite:1 alpha:0.40];
-    darkPanel.accent = lightTheme.accent;
+    darkPanel.accent = [UIColor colorWithRed:0.20 green:0.65 blue:0.95 alpha:1];
     darkPanel.hairline = [UIColor colorWithWhite:1 alpha:0.14];
     darkPanel.glass = [UIColor colorWithWhite:0.18 alpha:1];
     darkPanel.card = [UIColor colorWithWhite:0.22 alpha:1];
@@ -1532,13 +1633,64 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
     checkRows(sheet.list, sheet.data, rtl, @"light-page-dark-panel");
     checkDivider(sheet.data, [pass stringByAppendingString:@" light-page-dark-panel"]);
 
+    // Bright green accents (#37F200 and #1ED760) under Retrine Light theme must be constrained to >= 4.5:1 contrast
+    // across header actions, NewPlaylist row, saved row indicators, and Done button on both translucent and solid modes.
+    NSArray<UIColor *> *brightGreens = @[
+        [UIColor colorWithRed:0x37 / 255.0 green:0xF2 / 255.0 blue:0.0 alpha:1],
+        [UIColor colorWithRed:0x1E / 255.0 green:0xD7 / 255.0 blue:0x60 / 255.0 alpha:1],
+    ];
+    for (UIColor *rawGreen in brightGreens) {
+        SGHarnessPalette *lightBright = [SGHarnessPalette new];
+        lightBright.primary = lightTheme.primary;
+        lightBright.secondary = lightTheme.secondary;
+        lightBright.tertiary = lightTheme.tertiary;
+        lightBright.accent = rawGreen;
+        lightBright.hairline = lightTheme.hairline;
+        lightBright.glass = lightTheme.glass;
+        lightBright.card = lightTheme.card;
+        lightBright.style = UIUserInterfaceStyleLight;
+        sg_pagePalette = lightBright;
+        sg_palette = lightBright;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:lightBright];
+        checkSheetSurface(sheet, [pass stringByAppendingString:@" light-bright-green"]);
+        checkAccentContrast(sheet.action.textColor, lightBright.glass, 4.5, [pass stringByAppendingString:@" light-green NewPlaylist"]);
+        checkAccentContrast(sheet.manageLabel.textColor, lightBright.glass, 4.5, [pass stringByAppendingString:@" light-green Manage"]);
+        SGHarnessCell *savedAddRow = (SGHarnessCell *)[sheet.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+        CHECK(savedAddRow && [savedAddRow.indicatorType isEqualToString:@"add"], @"%@: missing saved AddToButton row 1.0 under light-bright-green", pass);
+        UIImageView *addGlyph = glyphsIn(savedAddRow.addButton).firstObject;
+        checkAccentContrast(addGlyph.tintColor, lightBright.glass, 4.5, [pass stringByAppendingString:@" light-green AddToButton"]);
+        CHECK([addGlyph.tintColor isEqual:sheet.action.textColor],
+              @"%@: SGRPlainCheck AddToButton accent %@ diverged from SavedInSheet accent %@", pass, addGlyph.tintColor, sheet.action.textColor);
+        SGHarnessCell *savedCurRow = (SGHarnessCell *)[sheet.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
+        CHECK(savedCurRow && [savedCurRow.indicatorType isEqualToString:@"curation"], @"%@: missing saved CurationButton row 0.2 under light-bright-green", pass);
+        UIImageView *curGlyph = glyphsIn(savedCurRow.curationIcon).firstObject;
+        checkAccentContrast(curGlyph.tintColor, lightBright.glass, 4.5, [pass stringByAppendingString:@" light-green CurationButton"]);
+        SGHarnessCell *npRow = (SGHarnessCell *)[sheet.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1]];
+        CHECK(npRow && [npRow.kind isEqualToString:@"NewPlaylist"], @"%@: missing NewPlaylist row 1.1 under light-bright-green", pass);
+        checkAccentContrast(npRow.title.textColor, lightBright.glass, 4.5, [pass stringByAppendingString:@" light-green NewPlaylistRow"]);
+        // Also verify nil-accent light palette falling back to bright SGRAccent().
+        sg_accent = rawGreen;
+        lightBright.accent = nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:lightBright];
+        checkAccentContrast(sheet.action.textColor, lightBright.glass, 4.5, [pass stringByAppendingString:@" light-green-fallback NewPlaylist"]);
+        sg_accent = nil;
+        lightBright.accent = rawGreen;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:lightBright];
+        // Also verify under Reduce Transparency solid light surface.
+        sg_reduceTransparency = YES;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+        checkSheetSurface(sheet, [pass stringByAppendingString:@" light-bright-green-RT"]);
+        checkAccentContrast(sheet.action.textColor, lightBright.glass, 4.5, [pass stringByAppendingString:@" light-green-RT NewPlaylist"]);
+        sg_reduceTransparency = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    }
+
     SGRThemeForView = NULL;
     sg_palette = nil;
     sg_pagePalette = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
     checkSheetSurface(sheet, [pass stringByAppendingString:@" unthemed-stationary"]);
     checkRows(sheet.list, sheet.data, rtl, @"unthemed");
-
     // B1 (scrollable list): saved row scrolled offscreen must keep Done accented; toggling ON then reverting OFF
     // on an initially empty sheet must return Done to neutral.
     NSMutableArray<NSDictionary *> *savedTopRows = [NSMutableArray array];
@@ -1556,6 +1708,23 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
     CHECK([scrollSaved.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]] == nil,
           @"%@: saved row 0 did not scroll offscreen", pass);
     checkTopBarAndSearch(scrollSaved, rtl, YES, [pass stringByAppendingString:@" scroll-offscreen-saved"]);
+    scrollSaved.data.sections = @[@[savedTopRows[1]]];
+    [scrollSaved.list reloadData];
+    layOut(scrollSaved);
+    checkTopBarAndSearch(scrollSaved, rtl, YES, @"initial selection filtered out");
+    scrollSaved.data.sections = @[@[savedTopRows[0]]];
+    scrollSaved.doneView.doneButton.enabled = NO;
+    [scrollSaved.list reloadData];
+    layOut(scrollSaved);
+    SGHarnessCell *initial = (id)[scrollSaved.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    CHECK(initial.addButton.selected, @"%@: initial selection lost on return", pass);
+    UIButton *removeDone = (id)findById(scrollSaved.container, @"SGR.SavedIn.DoneButton");
+    CHECK(removeDone && !removeDone.enabled, @"%@: initial Done should be disabled", pass);
+    initial.addButton.selected = NO;
+    scrollSaved.doneView.doneButton.enabled = YES;
+    [initial.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    CHECK(removeDone.enabled, @"%@: removal did not enable Done without layout", pass);
+    checkTopBarAndSearch(scrollSaved, rtl, YES, @"pending removal after filtering");
 
     NSMutableArray<NSDictionary *> *emptyRows = [NSMutableArray array];
     for (NSInteger i = 0; i < 18; i++) {
@@ -1570,6 +1739,16 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
     // Toggle row 0 ON -> Done becomes accented; scroll row 0 offscreen -> stays accented; scroll back & revert OFF -> neutral.
     SGHarnessCell *firstCell = (SGHarnessCell *)[unselected.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
     CHECK(firstCell != nil, @"%@: missing row 0 in unselected sheet", pass);
+    [firstCell.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    firstCell.addButton.selected = YES;
+    SGRSavedInStyleCell(firstCell);
+    __block BOOL tapDrained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ tapDrained = YES; });
+    HARNESS_AWAIT(tapDrained);
+    firstCell.addButton.selected = NO;
+    [firstCell.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    checkTopBarAndSearch(unselected, rtl, NO, [pass stringByAppendingString:@" delayed toggle reverted after cell layout"]);
+
     firstCell.addButton.selected = YES;
     [firstCell.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
     checkTopBarAndSearch(unselected, rtl, YES, [pass stringByAppendingString:@" toggled-on"]);
@@ -1588,6 +1767,16 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
     [revertedCell.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
     checkTopBarAndSearch(unselected, rtl, NO, [pass stringByAppendingString:@" toggled-reverted"]);
 
+    _TtC34PlaylistCuration_AddToPlaylistImpl12ATPTableView *table = (id)unselected.list;
+    NSArray *visible = table.visibleCells;
+    table.visibleReads = 0;
+    NSUInteger glassBefore = sg_glassInsides;
+    for (UITableViewCell *cell in visible) SGRSavedInStyleCell(cell);
+    CHECK(!table.visibleReads && sg_glassInsides == glassBefore,
+          @"%@: unchanged cells scanned visible rows or repainted the top bar", pass);
+    SGRSavedInStyleSheet(unselected.sheet);
+    CHECK(sg_glassInsides == glassBefore + 2, @"%@: sheet did not style one pair of top bar controls", pass);
+
     // Re-select then disable done-button -> top-right Done disables & turns neutral.
     revertedCell.addButton.selected = YES;
     [revertedCell.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
@@ -1598,6 +1787,1083 @@ static void checkSheet(UIWindow *window, BOOL rtl) {
     UIButton *disabledDone = (UIButton *)findById(unselected.container, @"SGR.SavedIn.DoneButton");
     CHECK(!disabledDone.enabled, @"%@: disabling done-button did not disable top-right Done", pass);
     checkTopBarAndSearch(unselected, rtl, NO, [pass stringByAppendingString:@" done-disabled"]);
+
+    checkNamesakes(window, rtl, YES);
+    checkNamesakes(window, rtl, NO);
+}
+
+static void checkNamesakes(UIWindow *window, BOOL rtl, BOOL withIdentifiers) {
+    NSString *pass = withIdentifiers ? @"diffable namesakes" : @"namesakes without identifiers";
+    NSMutableDictionary *first = [@{@"kind": @"Playlist", @"title": @"Mix", @"indicator": @"add"} mutableCopy];
+    NSMutableDictionary *second = [first mutableCopy];
+    if (withIdentifiers) {
+        first[@"uri"] = @"spotify:playlist:first";
+        second[@"uri"] = @"spotify:playlist:second";
+    }
+    second[@"subtitle"] = @"5 songs";
+    SGHarnessSheet filtered = makeSheetWithSections(window, @[@[first, second]]);
+    layOut(filtered);
+    HARNESS_AWAIT(filtered.list.visibleCells.count == 2);
+    filtered.data.sections = @[@[second]];
+    [filtered.list reloadData];
+    layOut(filtered);
+    NSIndexPath *top = [NSIndexPath indexPathForRow:0 inSection:0];
+    SGHarnessCell *match = (id)[filtered.list cellForRowAtIndexPath:top];
+    match.addButton.selected = YES;
+    [match.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    second[@"saved"] = @YES;
+    filtered.data.sections = @[@[first]];
+    [filtered.list reloadData];
+    layOut(filtered);
+    checkTopBarAndSearch(filtered, rtl, YES, @"same title, selected playlist filtered out");
+    SGHarnessCell *other = (id)[filtered.list cellForRowAtIndexPath:top];
+    CHECK(other && !other.addButton.selected, @"%@: namesake must be unselected", pass);
+    other.addButton.selected = YES;
+    [other.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    other.addButton.selected = NO;
+    [other.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    checkTopBarAndSearch(filtered, rtl, YES, @"reverting namesake preserved hidden selection");
+    second[@"subtitle"] = @"6 songs";
+    filtered.data.sections = @[@[first, second]];
+    [filtered.list reloadData];
+    layOut(filtered);
+    match = (id)[filtered.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+    CHECK(match.addButton.selected, @"%@: selected playlist missing after clearing search", pass);
+    match.addButton.selected = NO;
+    [match.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    checkTopBarAndSearch(filtered, rtl, NO, @"reverted after moving and changing subtitle");
+    if (withIdentifiers) return;
+
+    SGHarnessSheet mixed = makeSheetWithSections(window, @[@[first]]);
+    layOut(mixed);
+    HARNESS_AWAIT(mixed.list.visibleCells.count == 1);
+    SGHarnessCell *added = (id)[mixed.list cellForRowAtIndexPath:top];
+    CHECK(added && !added.addButton.selected, @"first Mix should start unchecked");
+    added.addButton.selected = YES;
+    [added.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    first[@"saved"] = @YES;
+    NSDictionary *previouslySaved = [first copy];
+    mixed.data.sections = @[@[first, previouslySaved]];
+    [mixed.list reloadData];
+    layOut(mixed);
+    HARNESS_AWAIT(mixed.list.visibleCells.count == 2);
+    SGHarnessCell *removed = (id)[mixed.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+    CHECK(removed.addButton.selected, @"newly revealed Mix should start checked");
+    removed.addButton.selected = NO;
+    [removed.addButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    checkTopBarAndSearch(mixed, rtl, YES, @"adding one Mix and removing another are not a reversal");
+}
+static void checkNonOverlappingAndTappable(UIView *container, UIView *newBtn, UIView *manageBtn,
+                                           UITableView *list, NSUInteger *tapCounter, NSString *what) {
+    UIButton *topClose = (UIButton *)findById(container, @"SGR.SavedIn.CloseButton");
+    UIButton *topDone = (UIButton *)findById(container, @"SGR.SavedIn.DoneButton");
+    UILabel *topTitle = (UILabel *)findById(container, @"SGR.SavedIn.TopTitle");
+    CHECK(topClose && topDone && topTitle && newBtn, @"%@: missing required controls", what);
+    CHECK(!newBtn.hidden && newBtn.alpha >= 0.99 && newBtn.userInteractionEnabled,
+          @"%@: New playlist button not visible/interactive (hidden=%d alpha=%.2f uie=%d)",
+          what, newBtn.hidden, newBtn.alpha, newBtn.userInteractionEnabled);
+
+    CGRect closeR = [topClose convertRect:topClose.bounds toView:container];
+    CGRect doneR = [topDone convertRect:topDone.bounds toView:container];
+    CGRect titleR = [topTitle convertRect:topTitle.bounds toView:container];
+    CGRect newR = [newBtn convertRect:newBtn.bounds toView:container];
+    CGRect listR = [list convertRect:list.bounds toView:container];
+
+    CHECK(!CGRectIsEmpty(newR) && CGRectGetWidth(newR) >= 44 && CGRectGetHeight(newR) >= 32,
+          @"%@: New playlist frame too small (%@)", what, NSStringFromCGRect(newR));
+    CHECK(CGRectGetMinX(newR) >= SGRSideMargin - 0.5 && CGRectGetMaxX(newR) <= CGRectGetWidth(container.bounds) - SGRSideMargin + 0.5,
+          @"%@: New playlist frame %@ escapes horizontal margins", what, NSStringFromCGRect(newR));
+    CHECK(!CGRectIntersectsRect(closeR, titleR) && !CGRectIntersectsRect(doneR, titleR) && !CGRectIntersectsRect(closeR, doneR),
+          @"%@: top bar controls intersect (close=%@ title=%@ done=%@)",
+          what, NSStringFromCGRect(closeR), NSStringFromCGRect(titleR), NSStringFromCGRect(doneR));
+    CHECK(!CGRectIntersectsRect(newR, closeR) && !CGRectIntersectsRect(newR, doneR) && !CGRectIntersectsRect(newR, titleR),
+          @"%@: New playlist %@ overlaps top bar (close=%@ title=%@ done=%@)",
+          what, NSStringFromCGRect(newR), NSStringFromCGRect(closeR), NSStringFromCGRect(titleR), NSStringFromCGRect(doneR));
+    CHECK(!CGRectIntersectsRect(newR, listR),
+          @"%@: New playlist %@ overlaps list %@", what, NSStringFromCGRect(newR), NSStringFromCGRect(listR));
+    if (manageBtn && !manageBtn.hidden && manageBtn.alpha >= 0.5) {
+        CGRect manageR = [manageBtn convertRect:manageBtn.bounds toView:container];
+        CHECK(!CGRectIntersectsRect(newR, manageR) && !CGRectIntersectsRect(manageR, doneR) &&
+              !CGRectIntersectsRect(manageR, closeR) && !CGRectIntersectsRect(manageR, titleR) &&
+              !CGRectIntersectsRect(manageR, listR),
+              @"%@: Manage %@ overlaps New playlist %@ or top bar/list",
+              what, NSStringFromCGRect(manageR), NSStringFromCGRect(newR));
+    }
+
+    // Verify real hit-testing reaches New playlist, Close, and Done without being occluded by ATPMainView or Done.
+    CGPoint newCenter = CGPointMake(CGRectGetMidX(newR), CGRectGetMidY(newR));
+    UIView *hitNew = [container hitTest:newCenter withEvent:nil];
+    CHECK(hitNew == newBtn || [hitNew isDescendantOfView:newBtn],
+          @"%@: hitTest at %@ hit %@ instead of New playlist %@", what, NSStringFromCGPoint(newCenter), hitNew, newBtn);
+    UIView *hitClose = [container hitTest:CGPointMake(CGRectGetMidX(closeR), CGRectGetMidY(closeR)) withEvent:nil];
+    CHECK(hitClose == topClose || [hitClose isDescendantOfView:topClose], @"%@: Close button occluded by %@", what, hitClose);
+    UIView *hitDone = [container hitTest:CGPointMake(CGRectGetMidX(doneR), CGRectGetMidY(doneR)) withEvent:nil];
+    CHECK(hitDone == topDone || [hitDone isDescendantOfView:topDone], @"%@: Done button occluded by %@", what, hitDone);
+
+    if (tapCounter && [newBtn isKindOfClass:UIControl.class]) {
+        NSUInteger before = *tapCounter;
+        [(UIControl *)newBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+        CHECK(*tapCounter == before + 1, @"%@: tapping New playlist did not invoke action", what);
+    }
+}
+
+static void tapInSheet(SGHarnessSheet sheet, UIControl *control, NSString *what) {
+    UIView *root = sheet.transitionView;
+    CGPoint center = [control convertPoint:CGPointMake(CGRectGetMidX(control.bounds), CGRectGetMidY(control.bounds)) toView:root];
+    UIView *hit = [root hitTest:center withEvent:nil];
+    UIView *target = hit;
+    while (target && ![target isKindOfClass:UIControl.class]) target = target.superview;
+    CHECK(control && control.enabled && target == control, @"%@: %@ hit %@ instead of %@", what, NSStringFromCGPoint(center), hit, control);
+    __block NSUInteger taps = 0;
+    UIAction *action = [UIAction actionWithHandler:^(UIAction *sender) { taps++; }];
+    [control addAction:action forControlEvents:UIControlEventTouchUpInside];
+    [(UIControl *)target sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [control removeAction:action forControlEvents:UIControlEventTouchUpInside];
+    CHECK(taps == 1, @"%@: no action delivered to %@", what, control);
+}
+
+static void checkNewPlaylistNonOverlap(UIWindow *window, BOOL rtl) {
+    window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    window.traitOverrides.layoutDirection = rtl ? UITraitEnvironmentLayoutDirectionRightToLeft : UITraitEnvironmentLayoutDirectionLeftToRight;
+    NSString *dir = rtl ? @"rtl" : @"ltr";
+    NSArray<NSDictionary *> *labelCases = @[
+        @{@"name": @"korean", @"title": @"저장된 플레이리스트", @"new": @"새 플레이리스트", @"manage": @"기본값 관리"},
+        @{@"name": @"long", @"title": @"저장된 플레이리스트 목록이 아주 길 때", @"new": @"새 플레이리스트 만들기 아주 긴 현지화 텍스트", @"manage": @"기본 저장 위치 관리"},
+        @{@"name": @"english", @"title": @"Saved in", @"new": @"New playlist", @"manage": @"Manage"},
+    ];
+    NSArray<NSArray<NSDictionary *> *> *noRowNewSections = @[
+        @[@{@"kind": @"Playlist", @"eyebrow": @"기본", @"title": @"좋아요 표시한 곡", @"indicator": @"add", @"saved": @YES},
+          @{@"kind": @"Playlist", @"title": @"내 플레이리스트", @"subtitle": @"24곡", @"indicator": @"add", @"saved": @NO}],
+    ];
+
+    for (NSDictionary *tc in labelCases) {
+        // Variant 1: Header-embedded SavedInHeaderAddToPlaylist.NewPlaylistButton overlapping top bar (exact #425 geometry).
+        SGHarnessSheet sheet = makeSheetWithSections(window, noRowNewSections);
+        _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *main = (id)sheet.sheet;
+        main.headerTop = 0; // Puts header directly at y=24 in container, colliding with y=14..58 top bar before fix.
+        [sheet.titleWrap setSpotifyText:tc[@"title"] size:17 weight:UIFontWeightBold color:UIColor.whiteColor];
+        UIControl *headerNew = (UIControl *)findById(main.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton");
+        UIControl *manage = (UIControl *)findById(main.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton");
+        __block NSUInteger headerNewTaps = 0;
+        [headerNew addAction:[UIAction actionWithHandler:^(UIAction *action) { headerNewTaps++; }] forControlEvents:UIControlEventTouchUpInside];
+        sheet.action.text = tc[@"new"];
+        sheet.manageLabel.text = tc[@"manage"];
+        // First test without ManageDefaultsButton (matches #425 screenshot), then with ManageDefaultsButton.
+        manage.hidden = YES;
+        layOut(sheet);
+        HARNESS_AWAIT(sheet.list.visibleCells.count == 2);
+        NSString *tag1 = [NSString stringWithFormat:@"overlap/%@/header-only/%@", dir, tc[@"name"]];
+        checkNonOverlappingAndTappable(sheet.container, headerNew, nil, sheet.list, &headerNewTaps, tag1);
+        CGRect firstFrame = [headerNew convertRect:headerNew.bounds toView:sheet.container];
+        // Repeated layout passes including simulated Spotify resetting header.y=0 / list.y=32.
+        layOut(sheet);
+        [main setNeedsLayout];
+        [main layoutIfNeeded];
+        CGRect afterReset = [headerNew convertRect:headerNew.bounds toView:sheet.container];
+        CHECK(CGRectEqualToRect(firstFrame, afterReset),
+              @"%@: repeated pass drifted headerNew %@ -> %@", tag1, NSStringFromCGRect(firstFrame), NSStringFromCGRect(afterReset));
+        checkNonOverlappingAndTappable(sheet.container, headerNew, nil, sheet.list, &headerNewTaps, [tag1 stringByAppendingString:@"-repeat"]);
+
+        manage.hidden = NO;
+        layOut(sheet);
+        NSString *tag2 = [NSString stringWithFormat:@"overlap/%@/header+manage/%@", dir, tc[@"name"]];
+        checkNonOverlappingAndTappable(sheet.container, headerNew, manage, sheet.list, &headerNewTaps, tag2);
+
+        // Variant 2: Top-bar AddToPlaylist.TopBar.NewPlaylistButton (headerNew hidden, no NewPlaylist row).
+        SGHarnessSheet topSheet = makeSheetWithSections(window, noRowNewSections);
+        _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *topMain = (id)topSheet.sheet;
+        _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView *topContainer = (id)topSheet.container;
+        topMain.headerTop = 0;
+        [topSheet.titleWrap setSpotifyText:tc[@"title"] size:17 weight:UIFontWeightBold color:UIColor.whiteColor];
+        findById(topMain.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton").hidden = YES;
+        UIControl *topManage = (UIControl *)findById(topMain.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton");
+        topManage.hidden = YES;
+        topSheet.topNewPlaylistLabel.text = tc[@"new"];
+        __block NSUInteger topNewTaps = 0;
+        [topContainer.topNewPlaylistButton addAction:[UIAction actionWithHandler:^(UIAction *action) { topNewTaps++; }]
+                                    forControlEvents:UIControlEventTouchUpInside];
+        layOut(topSheet);
+        HARNESS_AWAIT(topSheet.list.visibleCells.count == 2);
+        NSString *tag3 = [NSString stringWithFormat:@"overlap/%@/topbar-only/%@", dir, tc[@"name"]];
+        CHECK(!topContainer.topNewPlaylistButton.layer.mask, @"%@: direct action remained masked", tag3);
+        checkNonOverlappingAndTappable(topContainer, topContainer.topNewPlaylistButton, nil, topSheet.list, &topNewTaps, tag3);
+        CGRect topFirst = [topContainer.topNewPlaylistButton convertRect:topContainer.topNewPlaylistButton.bounds toView:topContainer];
+        layOut(topSheet);
+        layOut(topSheet);
+        CGRect topRepeat = [topContainer.topNewPlaylistButton convertRect:topContainer.topNewPlaylistButton.bounds toView:topContainer];
+        CHECK(CGRectEqualToRect(topFirst, topRepeat),
+              @"%@: repeated pass drifted topNewPlaylistButton %@ -> %@", tag3, NSStringFromCGRect(topFirst), NSStringFromCGRect(topRepeat));
+        checkNonOverlappingAndTappable(topContainer, topContainer.topNewPlaylistButton, nil, topSheet.list, &topNewTaps, [tag3 stringByAppendingString:@"-repeat"]);
+
+        // With ManageDefaultsButton also visible alongside top-bar NewPlaylistButton.
+        topSheet.manageLabel.text = tc[@"manage"];
+        topManage.hidden = NO;
+        layOut(topSheet);
+        NSString *tag4 = [NSString stringWithFormat:@"overlap/%@/topbar+manage/%@", dir, tc[@"name"]];
+        checkNonOverlappingAndTappable(topContainer, topContainer.topNewPlaylistButton, topManage, topSheet.list, &topNewTaps, tag4);
+    }
+
+    // Variant 3: topNewPlaylistButton trapped inside a short 56pt clipped top-bar wrapper -> proxy takes over cleanly.
+    SGHarnessSheet wrapped = makeSheetWithSections(window, noRowNewSections);
+    _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *wMain = (id)wrapped.sheet;
+    _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView *wContainer = (id)wrapped.container;
+    wMain.headerTop = 0;
+    [wrapped.titleWrap setSpotifyText:@"저장된 플레이리스트" size:17 weight:UIFontWeightBold color:UIColor.whiteColor];
+    findById(wMain.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton").hidden = YES;
+    findById(wMain.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton").hidden = YES;
+    UIView *shortBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kWidth, 56)];
+    shortBar.clipsToBounds = YES;
+    [wContainer.topNewPlaylistButton removeFromSuperview];
+    [shortBar addSubview:wContainer.topNewPlaylistButton];
+    [wContainer insertSubview:shortBar belowSubview:wMain];
+    wrapped.topNewPlaylistLabel.text = @"새 플레이리스트";
+    __block NSUInteger wrappedTaps = 0;
+    [wContainer.topNewPlaylistButton addAction:[UIAction actionWithHandler:^(UIAction *action) { wrappedTaps++; }]
+                              forControlEvents:UIControlEventTouchUpInside];
+    layOut(wrapped);
+    UIView *proxy = findById(wContainer, @"SGR.SavedIn.NewPlaylistButton");
+    CHECK(proxy != nil && wContainer.topNewPlaylistButton.alpha == 0,
+          @"overlap/%@/wrapped: expected owned proxy button when source is clipped to 56pt bar", dir);
+    checkNonOverlappingAndTappable(wContainer, proxy, nil, wrapped.list, &wrappedTaps,
+                                   [NSString stringWithFormat:@"overlap/%@/wrapped", dir]);
+
+    wrapped.data.hideSearchHeader = YES;
+    [wrapped.list reloadData];
+    UIControl *manage = (id)findById(wMain.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton");
+    UIView *search = [[UIView alloc] initWithFrame:CGRectMake(0, 32, kWidth, 44)];
+    UITextField *field = [[UITextField alloc] initWithFrame:CGRectInset(search.bounds, 16, 4)];
+    [search addSubview:field];
+    wMain.siblingSearchContainer = search;
+    [wMain insertSubview:search belowSubview:wrapped.list];
+    for (NSNumber *height in @[@300, @432, @797]) {
+        BOOL compact = height.integerValue == 300;
+        NSString *tag = [NSString stringWithFormat:@"phone/%@/%@", dir, height];
+        search.hidden = manage.hidden = compact;
+        wrapped.dropShadowView.frame = CGRectMake(0, CGRectGetHeight(wrapped.transitionView.bounds) - height.doubleValue,
+                                                  kWidth, height.doubleValue);
+        for (UIView *part in @[wrapped.dropShadowClippingView, wrapped.sheetView, wrapped.washWrapper, wContainer]) {
+            part.frame = part.superview.bounds;
+        }
+        shortBar.frame = compact ? CGRectMake(0, 0, kWidth, 56) : wContainer.bounds;
+        layOut(wrapped);
+        HARNESS_AWAIT(wrapped.list.visibleCells.count == 2);
+        CGRect viewport = wrapped.list.frame;
+        CGRect actionFrame = proxy.frame;
+        layOut(wrapped);
+        [wrapped.list setNeedsLayout];
+        [wrapped.list layoutIfNeeded];
+        checkFrame(wrapped.list.frame, viewport, tag);
+        checkFrame(proxy.frame, actionFrame, tag);
+        SGHarnessCell *cell = (id)[wrapped.list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+        CGRect row = [cell convertRect:cell.bounds toView:wContainer];
+        CGRect above = compact ? actionFrame : [search convertRect:search.bounds toView:wContainer];
+        CHECK(fabs(CGRectGetMinY(row) - CGRectGetMaxY(above)) <= 0.5,
+              @"%@: unexpected gap/overlap between %@ and first row %@", tag, NSStringFromCGRect(above), NSStringFromCGRect(row));
+        NSUInteger newBefore = wrappedTaps, closeBefore = *wrapped.cancelTaps, doneBefore = *wrapped.doneTaps;
+        tapInSheet(wrapped, (id)findById(wContainer, @"SGR.SavedIn.CloseButton"), tag);
+        tapInSheet(wrapped, (id)findById(wContainer, @"SGR.SavedIn.DoneButton"), tag);
+        tapInSheet(wrapped, (id)proxy, tag);
+        CHECK(*wrapped.cancelTaps == closeBefore + 1 && *wrapped.doneTaps == doneBefore + 1 && wrappedTaps == newBefore + 1,
+              @"%@: top controls did not forward to Spotify", tag);
+        if (!compact) {
+            tapInSheet(wrapped, manage, tag);
+            tapInSheet(wrapped, field, tag);
+        }
+        tapInSheet(wrapped, cell.listRow, tag);
+        tapInSheet(wrapped, cell.addButton, tag);
+    }
+
+    // Variant 4 (B1): Sibling Search bar outside UITableView (below header, above list) stays unobstructed and hittable
+    // when headerNew/manage or top-bar NewPlaylistButton shifts below the circular top bar, across repeated passes.
+    SGHarnessSheet sibSheet = makeSheetWithSections(window, noRowNewSections);
+    _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *sibMain = (id)sibSheet.sheet;
+    _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView *sibContainer = (id)sibSheet.container;
+    sibMain.headerTop = 0;
+    [sibSheet.titleWrap setSpotifyText:@"저장된 플레이리스트" size:17 weight:UIFontWeightBold color:UIColor.whiteColor];
+    UIControl *sibHeaderNew = (UIControl *)findById(sibMain.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton");
+    UIControl *sibManage = (UIControl *)findById(sibMain.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton");
+    sibSheet.action.text = @"새 플레이리스트";
+    sibSheet.manageLabel.text = @"기본값 관리";
+    __block NSUInteger sibNewTaps = 0;
+    [sibHeaderNew addAction:[UIAction actionWithHandler:^(UIAction *action) { sibNewTaps++; }] forControlEvents:UIControlEventTouchUpInside];
+    UIView *sibSearchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 32, kWidth, 44)];
+    UITextField *sibSearchField = [[UITextField alloc] initWithFrame:CGRectMake(16, 4, kWidth - 32, 36)];
+    sibSearchField.accessibilityIdentifier = @"Components.Header.UI.Toolbar.SearchField";
+    sibSearchField.placeholder = @"플레이리스트에서 찾기";
+    [sibSearchWrap addSubview:sibSearchField];
+    sibMain.siblingSearchContainer = sibSearchWrap;
+    [sibMain insertSubview:sibSearchWrap belowSubview:sibMain.list];
+    layOut(sibSheet);
+    HARNESS_AWAIT(sibSheet.list.visibleCells.count == 2);
+    NSString *sibTag = [NSString stringWithFormat:@"overlap/%@/sibling-search", dir];
+    checkNonOverlappingAndTappable(sibContainer, sibHeaderNew, sibManage, sibSheet.list, &sibNewTaps, sibTag);
+    CGRect sibSearchR = [sibSearchWrap convertRect:sibSearchWrap.bounds toView:sibContainer];
+    CGRect sibHeaderNewR = [sibHeaderNew convertRect:sibHeaderNew.bounds toView:sibContainer];
+    CGRect sibManageR = [sibManage convertRect:sibManage.bounds toView:sibContainer];
+    CGRect sibListR = [sibSheet.list convertRect:sibSheet.list.bounds toView:sibContainer];
+    UIButton *sibClose = (UIButton *)findById(sibContainer, @"SGR.SavedIn.CloseButton");
+    UIButton *sibDone = (UIButton *)findById(sibContainer, @"SGR.SavedIn.DoneButton");
+    UILabel *sibTitle = (UILabel *)findById(sibContainer, @"SGR.SavedIn.TopTitle");
+    CGRect sibCloseR = [sibClose convertRect:sibClose.bounds toView:sibContainer];
+    CGRect sibDoneR = [sibDone convertRect:sibDone.bounds toView:sibContainer];
+    CGRect sibTitleR = [sibTitle convertRect:sibTitle.bounds toView:sibContainer];
+    CHECK(!CGRectIntersectsRect(sibSearchR, sibCloseR) && !CGRectIntersectsRect(sibSearchR, sibDoneR) &&
+          !CGRectIntersectsRect(sibSearchR, sibTitleR) && !CGRectIntersectsRect(sibSearchR, sibHeaderNewR) &&
+          !CGRectIntersectsRect(sibSearchR, sibManageR) && !CGRectIntersectsRect(sibSearchR, sibListR),
+          @"%@: sibling search %@ overlaps header/top bar/list (new=%@ manage=%@ list=%@)",
+          sibTag, NSStringFromCGRect(sibSearchR), NSStringFromCGRect(sibHeaderNewR), NSStringFromCGRect(sibManageR), NSStringFromCGRect(sibListR));
+    CHECK(CGRectGetMinY(sibSearchR) >= CGRectGetMaxY(sibHeaderNewR) - 0.5 && CGRectGetMinY(sibListR) >= CGRectGetMaxY(sibSearchR) - 0.5,
+          @"%@: sibling search %@ mis-stacked between header %@ and list %@",
+          sibTag, NSStringFromCGRect(sibSearchR), NSStringFromCGRect(sibHeaderNewR), NSStringFromCGRect(sibListR));
+    CGPoint sibSearchCenter = CGPointMake(CGRectGetMidX(sibSearchR), CGRectGetMidY(sibSearchR));
+    UIView *hitSearch = [sibContainer hitTest:sibSearchCenter withEvent:nil];
+    CHECK(hitSearch == sibSearchField || [hitSearch isDescendantOfView:sibSearchWrap],
+          @"%@: sibling search occluded by %@", sibTag, hitSearch);
+    // Repeated passes including simulated Spotify layout reset keep sibling search frame identical and unhindered.
+    layOut(sibSheet);
+    [sibMain setNeedsLayout];
+    [sibMain layoutIfNeeded];
+    CGRect sibSearchAfter = [sibSearchWrap convertRect:sibSearchWrap.bounds toView:sibContainer];
+    CGRect sibListAfter = [sibSheet.list convertRect:sibSheet.list.bounds toView:sibContainer];
+    CHECK(CGRectEqualToRect(sibSearchR, sibSearchAfter) && CGRectEqualToRect(sibListR, sibListAfter),
+          @"%@: repeated pass drifted sibling search/list (%@ -> %@, %@ -> %@)",
+          sibTag, NSStringFromCGRect(sibSearchR), NSStringFromCGRect(sibSearchAfter),
+          NSStringFromCGRect(sibListR), NSStringFromCGRect(sibListAfter));
+    // Also verify top-bar NewPlaylistButton + sibling search (headerNew & manage hidden).
+    sibHeaderNew.hidden = YES;
+    sibManage.hidden = YES;
+    sibSheet.topNewPlaylistLabel.text = @"새 플레이리스트";
+    __block NSUInteger sibTopTaps = 0;
+    [sibContainer.topNewPlaylistButton addAction:[UIAction actionWithHandler:^(UIAction *action) { sibTopTaps++; }]
+                                forControlEvents:UIControlEventTouchUpInside];
+    layOut(sibSheet);
+    NSString *sibTopTag = [NSString stringWithFormat:@"overlap/%@/sibling-search-topbar", dir];
+    checkNonOverlappingAndTappable(sibContainer, sibContainer.topNewPlaylistButton, nil, sibSheet.list, &sibTopTaps, sibTopTag);
+    CGRect sibTopNewR = [sibContainer.topNewPlaylistButton convertRect:sibContainer.topNewPlaylistButton.bounds toView:sibContainer];
+    CGRect sibTopSearchR = [sibSearchWrap convertRect:sibSearchWrap.bounds toView:sibContainer];
+    CGRect sibTopListR = [sibSheet.list convertRect:sibSheet.list.bounds toView:sibContainer];
+    CHECK(!CGRectIntersectsRect(sibTopSearchR, sibTopNewR) && !CGRectIntersectsRect(sibTopSearchR, sibTopListR) &&
+          CGRectGetMinY(sibTopSearchR) >= CGRectGetMaxY(sibTopNewR) - 0.5 &&
+          CGRectGetMinY(sibTopListR) >= CGRectGetMaxY(sibTopSearchR) - 0.5,
+          @"%@: topbar NewPlaylist %@ / sibling search %@ / list %@ overlap or mis-stack",
+          sibTopTag, NSStringFromCGRect(sibTopNewR), NSStringFromCGRect(sibTopSearchR), NSStringFromCGRect(sibTopListR));
+    UIView *hitTopSearch = [sibContainer hitTest:CGPointMake(CGRectGetMidX(sibTopSearchR), CGRectGetMidY(sibTopSearchR)) withEvent:nil];
+    CHECK(hitTopSearch == sibSearchField || [hitTopSearch isDescendantOfView:sibSearchWrap],
+          @"%@: sibling search occluded under top-bar variant by %@", sibTopTag, hitTopSearch);
+
+    // Variant 5 (B2): Header embedded inside UITableView (tableHeaderView) stays invariant to contentOffset.y
+    // across scrolling down, theme/RT refreshes, repeated layout passes, and scrolling back to top.
+    NSMutableArray<NSDictionary *> *manyRows = [NSMutableArray array];
+    for (NSInteger i = 0; i < 18; i++) {
+        [manyRows addObject:@{@"kind": @"Playlist", @"title": [NSString stringWithFormat:@"플레이리스트 %ld", (long)i],
+                              @"subtitle": @"12곡", @"indicator": @"add", @"saved": @(i == 0)}];
+    }
+    SGHarnessSheet scrollSheet = makeSheetWithSections(window, @[manyRows]);
+    _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *scrollMain = (id)scrollSheet.sheet;
+    _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView *scrollContainer = (id)scrollSheet.container;
+    scrollMain.headerTop = 0;
+    scrollMain.headerInsideList = YES;
+    [scrollSheet.titleWrap setSpotifyText:@"저장된 플레이리스트" size:17 weight:UIFontWeightBold color:UIColor.whiteColor];
+    UIControl *inListNew = (UIControl *)findById(scrollMain.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton");
+    UIControl *inListManage = (UIControl *)findById(scrollMain.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton");
+    scrollSheet.action.text = @"새 플레이리스트";
+    scrollSheet.manageLabel.text = @"기본값 관리";
+    __block NSUInteger inListTaps = 0;
+    [inListNew addAction:[UIAction actionWithHandler:^(UIAction *action) { inListTaps++; }] forControlEvents:UIControlEventTouchUpInside];
+    [scrollMain.header removeFromSuperview];
+    scrollMain.header.frame = CGRectMake(0, 0, kWidth, 32);
+    scrollSheet.list.tableHeaderView = scrollMain.header;
+    layOut(scrollSheet);
+    HARNESS_AWAIT(scrollSheet.list.visibleCells.count > 0);
+    NSString *b2Tag = [NSString stringWithFormat:@"overlap/%@/in-list-header", dir];
+    // At contentOffset.y == 0, header actions clear the circular top bar and are hittable & tappable.
+    UIButton *b2Close = (UIButton *)findById(scrollContainer, @"SGR.SavedIn.CloseButton");
+    UIButton *b2Done = (UIButton *)findById(scrollContainer, @"SGR.SavedIn.DoneButton");
+    UILabel *b2Title = (UILabel *)findById(scrollContainer, @"SGR.SavedIn.TopTitle");
+    CGRect b2CloseR = [b2Close convertRect:b2Close.bounds toView:scrollContainer];
+    CGRect b2DoneR = [b2Done convertRect:b2Done.bounds toView:scrollContainer];
+    CGRect b2TitleR = [b2Title convertRect:b2Title.bounds toView:scrollContainer];
+    CGRect b2NewRestR = [inListNew convertRect:inListNew.bounds toView:scrollContainer];
+    CGRect b2ManageRestR = [inListManage convertRect:inListManage.bounds toView:scrollContainer];
+    CHECK(!CGRectIntersectsRect(b2NewRestR, b2CloseR) && !CGRectIntersectsRect(b2NewRestR, b2DoneR) &&
+          !CGRectIntersectsRect(b2NewRestR, b2TitleR) && !CGRectIntersectsRect(b2NewRestR, b2ManageRestR) &&
+          !CGRectIntersectsRect(b2ManageRestR, b2DoneR) && !CGRectIntersectsRect(b2ManageRestR, b2CloseR),
+          @"%@: at-rest in-list header actions overlap top bar (new=%@ manage=%@ done=%@)",
+          b2Tag, NSStringFromCGRect(b2NewRestR), NSStringFromCGRect(b2ManageRestR), NSStringFromCGRect(b2DoneR));
+    UIView *hitInListNew = [scrollContainer hitTest:CGPointMake(CGRectGetMidX(b2NewRestR), CGRectGetMidY(b2NewRestR)) withEvent:nil];
+    CHECK(hitInListNew == inListNew || [hitInListNew isDescendantOfView:inListNew],
+          @"%@: at-rest in-list NewPlaylist occluded by %@", b2Tag, hitInListNew);
+    [inListNew sendActionsForControlEvents:UIControlEventTouchUpInside];
+    CHECK(inListTaps == 1, @"%@: at-rest in-list NewPlaylist tap failed", b2Tag);
+
+    CGRect restListFrame = scrollSheet.list.frame;
+    CGRect restNewInHeader = inListNew.frame;
+    CGRect restManageInHeader = inListManage.frame;
+    // Scroll down 200pt, fire theme + Reduce Transparency notifications, repeat layouts & simulated Spotify reset.
+    scrollSheet.list.contentOffset = CGPointMake(0, 200);
+    [scrollSheet.list layoutIfNeeded];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+    sg_reduceTransparency = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    sg_reduceTransparency = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    layOut(scrollSheet);
+    [scrollMain setNeedsLayout];
+    [scrollMain layoutIfNeeded];
+    CHECK(CGRectEqualToRect(scrollSheet.list.frame, restListFrame),
+          @"%@: scrolled list.frame displaced (%@ -> %@)",
+          b2Tag, NSStringFromCGRect(restListFrame), NSStringFromCGRect(scrollSheet.list.frame));
+    CHECK(CGRectEqualToRect(inListNew.frame, restNewInHeader) && CGRectEqualToRect(inListManage.frame, restManageInHeader),
+          @"%@: scrolled in-list actions pulled out of header (new %@ -> %@, manage %@ -> %@)",
+          b2Tag, NSStringFromCGRect(restNewInHeader), NSStringFromCGRect(inListNew.frame),
+          NSStringFromCGRect(restManageInHeader), NSStringFromCGRect(inListManage.frame));
+    CGRect scrolledNewInContainer = [inListNew convertRect:inListNew.bounds toView:scrollContainer];
+    CGRect listInContainer = [scrollSheet.list.superview convertRect:scrollSheet.list.frame toView:scrollContainer];
+    CHECK(CGRectGetMaxY(scrolledNewInContainer) < CGRectGetMinY(listInContainer),
+          @"%@: scrolled in-list NewPlaylist %@ pinned over list viewport %@",
+          b2Tag, NSStringFromCGRect(scrolledNewInContainer), NSStringFromCGRect(listInContainer));
+    // Scroll back to top: no empty gap, list viewport unchanged, actions restored and hittable below top bar.
+    scrollSheet.list.contentOffset = CGPointZero;
+    [scrollSheet.list layoutIfNeeded];
+    layOut(scrollSheet);
+    CHECK(CGRectEqualToRect(scrollSheet.list.frame, restListFrame),
+          @"%@: list.frame drifted after scrolling back to top (%@ -> %@)",
+          b2Tag, NSStringFromCGRect(restListFrame), NSStringFromCGRect(scrollSheet.list.frame));
+    CGRect returnedNewR = [inListNew convertRect:inListNew.bounds toView:scrollContainer];
+    CHECK(CGRectEqualToRect(returnedNewR, b2NewRestR),
+          @"%@: in-list NewPlaylist drifted after scroll-back (%@ -> %@)",
+          b2Tag, NSStringFromCGRect(b2NewRestR), NSStringFromCGRect(returnedNewR));
+    UIView *hitReturned = [scrollContainer hitTest:CGPointMake(CGRectGetMidX(returnedNewR), CGRectGetMidY(returnedNewR)) withEvent:nil];
+    CHECK(hitReturned == inListNew || [hitReturned isDescendantOfView:inListNew],
+          @"%@: in-list NewPlaylist occluded after scroll-back by %@", b2Tag, hitReturned);
+}
+
+static void checkFirstRowUnclippedBelowTopBar(UIView *container, UITableView *list, UIView *actionBtn, NSString *what) {
+    UIButton *topClose = (UIButton *)findById(container, @"SGR.SavedIn.CloseButton");
+    UIButton *topDone = (UIButton *)findById(container, @"SGR.SavedIn.DoneButton");
+    UILabel *topTitle = (UILabel *)findById(container, @"SGR.SavedIn.TopTitle");
+    CHECK(topClose && topDone && topTitle, @"%@: missing top bar controls", what);
+    SGHarnessCell *firstCell = (SGHarnessCell *)[list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    CHECK(firstCell != nil, @"%@: missing first row cell", what);
+
+    CGRect closeR = [topClose convertRect:topClose.bounds toView:container];
+    CGRect doneR = [topDone convertRect:topDone.bounds toView:container];
+    CGRect titleR = [topTitle convertRect:topTitle.bounds toView:container];
+    CGRect listR = [list.superview convertRect:list.frame toView:container];
+    CGRect rowR = [firstCell convertRect:firstCell.bounds toView:container];
+    CGRect eyebrowR = [firstCell.eyebrow convertRect:firstCell.eyebrow.bounds toView:container];
+    CGRect artR = [firstCell.photoWrapper convertRect:firstCell.photoWrapper.bounds toView:container];
+
+    CHECK(!CGRectIntersectsRect(rowR, closeR) && !CGRectIntersectsRect(rowR, doneR) && !CGRectIntersectsRect(rowR, titleR),
+          @"%@: first row %@ sits behind top bar (close=%@ title=%@ done=%@)",
+          what, NSStringFromCGRect(rowR), NSStringFromCGRect(closeR), NSStringFromCGRect(titleR), NSStringFromCGRect(doneR));
+    CHECK(CGRectGetMinY(rowR) >= CGRectGetMaxY(closeR) - 0.5 && CGRectGetMinY(rowR) >= CGRectGetMaxY(doneR) - 0.5,
+          @"%@: first row minY=%.1f not below top bar maxY=%.1f", what, CGRectGetMinY(rowR), CGRectGetMaxY(doneR));
+    if (actionBtn && !actionBtn.hidden && actionBtn.alpha >= 0.5) {
+        CGRect actionR = [actionBtn convertRect:actionBtn.bounds toView:container];
+        CHECK(!CGRectIntersectsRect(rowR, actionR) && CGRectGetMinY(rowR) >= CGRectGetMaxY(actionR) - 0.5,
+              @"%@: first row %@ overlaps action strip %@", what, NSStringFromCGRect(rowR), NSStringFromCGRect(actionR));
+    }
+    // Verify eyebrow ("기본") and artwork are unclipped inside list's visible viewport.
+    CHECK(CGRectGetMinY(eyebrowR) >= CGRectGetMinY(listR) - 0.5 && CGRectGetMinY(artR) >= CGRectGetMinY(listR) - 0.5,
+          @"%@: first row clipped at top of list (listMinY=%.1f eyebrowMinY=%.1f artMinY=%.1f)",
+          what, CGRectGetMinY(listR), CGRectGetMinY(eyebrowR), CGRectGetMinY(artR));
+    // Verify row content is unobstructed for hit-testing (not covered by [X] or title).
+    CGPoint rowCenter = CGPointMake(CGRectGetMidX(rowR), CGRectGetMidY(rowR));
+    UIView *hitRow = [container hitTest:rowCenter withEvent:nil];
+    CHECK(hitRow == firstCell || [hitRow isDescendantOfView:firstCell],
+          @"%@: first row occluded at %@ by %@", what, NSStringFromCGPoint(rowCenter), hitRow);
+}
+
+static UIControl *readableHeaderAction(UIView *header, NSString *title) {
+    UILabel *label = (id)SGFirstView(header, ^BOOL(UIView *view) {
+        if (![view isKindOfClass:UILabel.class] || ![((UILabel *)view).text isEqualToString:title]) return NO;
+        for (UIView *v = view; v && v != header; v = v.superview) {
+            if (v.hidden || v.alpha == 0 || v.layer.mask) return NO;
+        }
+        return YES;
+    });
+    CGFloat required = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width;
+    CHECK(label && required > 0 && CGRectGetWidth(label.bounds) + 0.5 >= required,
+          @"%@ clipped: %.1fpt visible, %.1fpt needed", title, CGRectGetWidth(label.bounds), required);
+    UIView *action = label.superview;
+    while (action && ![action isKindOfClass:UIControl.class]) action = action.superview;
+    CHECK(action && CGRectContainsRect(action.bounds, [label convertRect:label.bounds toView:action]),
+          @"%@ escapes its hit target", title);
+    return (UIControl *)action;
+}
+
+@interface _TtC21Settings_PlatformImpl26SettingsListViewController : UIViewController
+@property (nonatomic, strong) UICollectionView *list;
+@end
+
+@implementation _TtC21Settings_PlatformImpl26SettingsListViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.list = [[UICollectionView alloc] initWithFrame:self.view.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    self.list.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:self.list];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.list.backgroundColor = UIColor.blackColor;
+    self.list.opaque = YES;
+}
+@end
+
+@interface SGInteractiveBack : UIPercentDrivenInteractiveTransition <UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning>
+@end
+@implementation SGInteractiveBack
+- (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)nav
+                                  animationControllerForOperation:(UINavigationControllerOperation)operation
+                                               fromViewController:(UIViewController *)from
+                                                 toViewController:(UIViewController *)to {
+    return self;
+}
+- (id<UIViewControllerInteractiveTransitioning>)navigationController:(UINavigationController *)nav
+                        interactionControllerForAnimationController:(id<UIViewControllerAnimatedTransitioning>)animator {
+    return self;
+}
+- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context {
+    return UINavigationControllerHideShowBarDuration;
+}
+- (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
+    UIView *from = [context viewForKey:UITransitionContextFromViewKey];
+    UIView *to = [context viewForKey:UITransitionContextToViewKey];
+    to.frame = context.containerView.bounds;
+    [context.containerView insertSubview:to belowSubview:from];
+    [UIView animateWithDuration:[self transitionDuration:context] animations:^{
+        from.transform = CGAffineTransformMakeTranslation(CGRectGetWidth(from.bounds), 0);
+    } completion:^(BOOL finished) {
+        from.transform = CGAffineTransformIdentity;
+        [context completeTransition:!context.transitionWasCancelled];
+    }];
+}
+@end
+
+static void checkEmbeddedNavigation(UIWindow *window, CGFloat width) {
+    CGRect savedFrame = window.frame;
+    window.frame = CGRectMake(0, 0, width, 844);
+    window.rootViewController.view.frame = window.bounds;
+    window.traitOverrides.layoutDirection = UITraitEnvironmentLayoutDirectionLeftToRight;
+    SGHarnessSheet sheet = buildSheet(window, @[@[
+        @{@"kind": @"Playlist", @"title": @"Liked Songs", @"indicator": @"add", @"saved": @YES},
+        @{@"kind": @"Playlist", @"title": @"Pop", @"indicator": @"add", @"saved": @NO}
+    ]], NO);
+    _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView *container = (id)sheet.container;
+    _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *main = container.mainView;
+    _TtC34PlaylistCuration_AddToPlaylistImpl12ATPTableView *list = (id)sheet.list;
+    sheet.data.hideSearchHeader = YES;
+    [list reloadData];
+    main.headerTop = 0;
+    findById(main.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton").hidden = YES;
+    UIControl *manage = (id)findById(main.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton");
+    UIView *search = [[UIView alloc] initWithFrame:CGRectMake(0, 42, width, 52)];
+    [search addSubview:[[UITextField alloc] initWithFrame:CGRectInset(search.bounds, 16, 8)]];
+    search.hidden = YES;
+    [main addSubview:search];
+    UIControl *source = container.topNewPlaylistButton;
+    sheet.topNewPlaylistLabel.text = @"새 플레이리스트";
+    sheet.topNewPlaylistLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    source.translatesAutoresizingMaskIntoConstraints = NO;
+    list.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [source.topAnchor constraintEqualToAnchor:container.topAnchor constant:24],
+        [source.rightAnchor constraintEqualToAnchor:container.rightAnchor constant:-16],
+        [source.widthAnchor constraintEqualToConstant:96],
+        [source.heightAnchor constraintEqualToConstant:32],
+        [list.topAnchor constraintEqualToAnchor:main.topAnchor constant:94],
+        [list.leftAnchor constraintEqualToAnchor:main.leftAnchor],
+        [list.rightAnchor constraintEqualToAnchor:main.rightAnchor],
+        [list.bottomAnchor constraintEqualToAnchor:main.bottomAnchor],
+    ]];
+    [main removeFromSuperview];
+    UIViewController *root = [UIViewController new];
+    root.view = main;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
+    nav.navigationBarHidden = YES;
+    [sheet.controller addChildViewController:nav];
+    nav.view.frame = CGRectOffset(container.bounds, 0, -13);
+    nav.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [container addSubview:nav.view];
+    [nav didMoveToParentViewController:sheet.controller];
+    NSString *tag = [NSString stringWithFormat:@"navigation/%.0f", width];
+    [nav.view layoutIfNeeded];
+    [window.rootViewController.view addSubview:sheet.transitionView];
+    CHECK(main.window && [main isDescendantOfView:nav.view] && CGRectGetMinY(nav.view.frame) == -13,
+          @"%@: displaced navigation root not mounted", tag);
+    SGRSavedInStyleContainer(container);
+    for (NSString *identifier in @[@"SGR.SavedIn.CloseButton", @"SGR.SavedIn.DoneButton", @"SGR.SavedIn.TopTitle"]) {
+        UIView *owned = findById(container, identifier);
+        CHECK(owned.window && !owned.hidden && !CGRectIsEmpty(owned.frame),
+              @"%@: missing %@ on displaced first open", tag, identifier);
+    }
+    nav.view.frame = container.bounds;
+    __block NSUInteger creates = 0;
+    [source addAction:[UIAction actionWithHandler:^(UIAction *action) { creates++; }] forControlEvents:UIControlEventTouchUpInside];
+    __block NSUInteger topDoneTaps = 0;
+    [container.doneTopButton addAction:[UIAction actionWithHandler:^(UIAction *action) { topDoneTaps++; }]
+                     forControlEvents:UIControlEventTouchUpInside];
+    void (^resizeSheet)(NSNumber *) = ^(NSNumber *height) {
+        sheet.dropShadowView.frame = CGRectMake(0, 844 - height.doubleValue, width, height.doubleValue);
+        for (UIView *part in @[sheet.dropShadowClippingView, sheet.sheetView, sheet.washWrapper, container]) {
+            part.frame = part.superview.bounds;
+        }
+        layOut(sheet);
+        HARNESS_AWAIT(list.visibleCells.count == 2);
+        [container layoutIfNeeded];
+    };
+    void (^checkBottomGap)(NSString *) = ^(NSString *phase) {
+        CGFloat bottom = list.contentSize.height + list.adjustedContentInset.bottom - CGRectGetHeight(list.bounds);
+        CHECK(bottom > 0, @"%@/%@: expected a scrollable translated viewport", tag, phase);
+        list.contentOffset = CGPointMake(0, bottom);
+        [list layoutIfNeeded];
+        UITableViewCell *last = [list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+        CGRect lastFrame = [last convertRect:last.bounds toView:main];
+        CGFloat gap = CGRectGetHeight(main.bounds) - CGRectGetMaxY(lastFrame);
+        CHECK(last && CGRectGetMinY(lastFrame) >= CGRectGetMinY(list.frame) && fabs(gap - 16) < 0.01,
+              @"%@/%@: last row %@ has %.2fpt clearance", tag, phase, NSStringFromCGRect(lastFrame), gap);
+        list.contentOffset = CGPointZero;
+    };
+    resizeSheet(@232);
+    __block BOOL opened = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ opened = YES; });
+    HARNESS_AWAIT(opened);
+    checkBottomGap(@"native Done reservation");
+    for (NSNumber *height in @[@300, @432, @608.5, @769.5, @797, @342.5, @300]) {
+        resizeSheet(height);
+        NSUInteger passes = main.layoutPasses + container.layoutPasses + list.layoutPasses;
+        [container layoutIfNeeded];
+        CHECK(passes == main.layoutPasses + container.layoutPasses + list.layoutPasses,
+              @"%@: layout did not settle at height %@", tag, height);
+        checkFrame(source.frame, CGRectMake(width - 112, 24, 96, 32), tag);
+        UIControl *proxy = (id)findById(container, @"SGR.SavedIn.NewPlaylistButton");
+        CHECK(proxy && source.alpha == 0 && !source.userInteractionEnabled, @"%@: constrained action not replaced", tag);
+        NSUInteger before = creates;
+        tapInSheet(sheet, proxy, tag);
+        CHECK(creates == before + 1, @"%@: constrained action lost target", tag);
+        SGHarnessCell *first = (id)[list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+        CGRect row = [first convertRect:first.bounds toView:container];
+        CHECK(fabs(CGRectGetMinY(row) - CGRectGetMaxY(proxy.frame)) <= 0.5,
+              @"%@: hidden search reserved space above %@", tag, NSStringFromCGRect(row));
+        tapInSheet(sheet, first.addButton, tag);
+    }
+    SGHarnessCell *liked = (id)[list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    CHECK(liked.addButton.selected, @"%@: Liked Songs not checked on open", tag);
+    UIControl *close = (id)findById(container, @"SGR.SavedIn.CloseButton");
+    tapInSheet(sheet, close, tag);
+    CHECK(*sheet.cancelTaps == 1 && !*sheet.doneTaps && !topDoneTaps, @"%@: X with Liked Songs checked", tag);
+    liked.addButton.selected = NO;
+    tapInSheet(sheet, liked.addButton, tag);
+    CHECK(!liked.addButton.selected, @"%@: Liked Songs still checked", tag);
+    tapInSheet(sheet, close, tag);
+    CHECK(*sheet.cancelTaps == 2 && !*sheet.doneTaps && !topDoneTaps, @"%@: X after unchecking Liked Songs", tag);
+    tapInSheet(sheet, (id)findById(container, @"SGR.SavedIn.DoneButton"), tag);
+    CHECK(*sheet.cancelTaps == 2 && *sheet.doneTaps == 1 && !topDoneTaps,
+          @"%@: Done did not fire only native Done", tag);
+    if (width == kWidth) {
+        source.hidden = YES;
+        manage.hidden = NO;
+        main.header.translatesAutoresizingMaskIntoConstraints = NO;
+        main.header.frame = CGRectMake(0, 72, width, 62.0 / 3);
+        SGRSavedInStyleSheet(main);
+        CHECK(CGRectGetMinY(list.frame) == 104, @"%@: Manage appeared above stale list top %.2f", tag, CGRectGetMinY(list.frame));
+        main.header.frame = CGRectMake(0, 72, width, 32);
+        SGRSavedInStyleSheet(main);
+        CHECK(CGRectGetMinY(list.frame) == 104, @"%@: list jumped when the action stack caught up", tag);
+        UIView *done = findById(container, @"SGR.SavedIn.DoneButton");
+        UIView *title = findById(container, @"SGR.SavedIn.TopTitle");
+        UIControl *create = (id)findById(container, @"SGR.SavedIn.NewPlaylistButton");
+        CHECK(done && title && create.hidden, @"%@: expected only Manage before the drag", tag);
+        CGRect closeFrame = close.frame, doneFrame = done.frame, titleFrame = title.frame;
+        void (^checkBar)(void) = ^{
+            checkFrame(close.frame, closeFrame, tag);
+            checkFrame(done.frame, doneFrame, tag);
+            checkFrame(title.frame, titleFrame, tag);
+        };
+        main.headerTop = 72;
+        void (^checkPositions)(void) = ^{
+            checkBar();
+            CHECK(!create.hidden && CGRectGetMinY(create.frame) == 66 && CGRectGetMaxY(create.frame) == 98 &&
+                  CGRectGetMinY([main.header convertRect:main.header.bounds toView:nav.view]) == 72 &&
+                  CGRectGetMinY([search convertRect:search.bounds toView:nav.view]) == 98 &&
+                  CGRectGetMinY([list convertRect:list.bounds toView:nav.view]) == 150,
+                  @"%@: displaced header/search/list geometry", tag);
+            NSUInteger before = creates;
+            tapInSheet(sheet, create, tag);
+            CHECK(creates == before + 1, @"%@: New playlist did not forward its tap", tag);
+        };
+        nav.view.frame = CGRectOffset(container.bounds, 0, -227.5);
+        manage.hidden = YES;
+        list.automaticBottomInset = 34;
+        SGRSavedInStyleSheet(main);
+        CHECK(list.contentInset.bottom == 0, @"%@: rewrote the native bottom inset", tag);
+        __block BOOL sampled = NO, finished = NO;
+        [UIView animateWithDuration:0.5 delay:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            source.hidden = NO;
+            search.hidden = NO;
+            SGRSavedInStyleSheet(main);
+            checkPositions();
+            nav.view.frame = CGRectOffset(container.bounds, 0, -13);
+            SGRSavedInStyleContainer(container);
+            checkPositions();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CHECK(!finished, @"%@: missed displaced frame", tag);
+                SGRSavedInStyleContainer(container);
+                checkPositions();
+                sampled = YES;
+            });
+        } completion:^(BOOL completed) {
+            nav.view.frame = container.bounds;
+            checkPositions();
+            finished = YES;
+        }];
+        HARNESS_AWAIT(sampled && finished);
+        resizeSheet(@250);
+        checkBottomGap(@"expanded search");
+        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 24)];
+        [footer addSubview:[UIButton buttonWithType:UIButtonTypeSystem]];
+        list.tableFooterView = footer;
+        layOut(sheet);
+        CHECK(list.tableFooterView == footer && list.contentInset.bottom > 0,
+              @"%@: did not preserve the functional footer", tag);
+        list.tableFooterView = nil;
+        search.frame = CGRectMake(0, 98, width, 44);
+        layOut(sheet);
+        checkBottomGap(@"removed footer with smaller overflow");
+        NSUInteger beforeDrag = list.spacingWrites;
+        for (NSNumber *height in @[@256.5, @277, @315.5, @250]) {
+            resizeSheet(height);
+            CHECK(list.spacingWrites == beforeDrag, @"%@: changed trailing spacing at height %@", tag, height);
+        }
+        checkBottomGap(@"repeated drag");
+        resizeSheet(@300);
+        SGHarnessCell *rebound = (id)[list cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+        rebound.title.font = [UIFont systemFontOfSize:10];
+        rebound.title.textColor = UIColor.redColor;
+        [list setNeedsLayout];
+        SGRSavedInStyleSheet(main);
+        [list layoutIfNeeded];
+        CHECK(sameFont(rebound.title.font, 17, UIFontWeightRegular) && [rebound.title.textColor isEqual:expectedPrimary()],
+              @"%@: pending table layout left a stale title", tag);
+        search.hidden = YES;
+        main.headerTop = 0;
+        main.header.translatesAutoresizingMaskIntoConstraints = YES;
+        list.automaticBottomInset = 0;
+        for (NSNumber *rtl in @[@YES, @NO]) {
+            window.traitOverrides.layoutDirection = rtl.boolValue ? UITraitEnvironmentLayoutDirectionRightToLeft : UITraitEnvironmentLayoutDirectionLeftToRight;
+            for (NSNumber *alone in @[@YES, @NO]) {
+                manage.hidden = alone.boolValue;
+                layOut(sheet);
+                [container layoutIfNeeded];
+                UIView *proxy = findById(container, @"SGR.SavedIn.NewPlaylistButton");
+                UIControl *action = readableHeaderAction(proxy, @"새 플레이리스트");
+                CHECK(action == proxy && sheet.topNewPlaylistLabel.font.pointSize < ((UIButton *)action).titleLabel.font.pointSize,
+                      @"%@: expected a larger rendered font than the constrained source", tag);
+                checkNonOverlappingAndTappable(container, action, manage, list, &creates, tag);
+            }
+        }
+    }
+    _TtC21Settings_PlatformImpl26SettingsListViewController *defaults = [_TtC21Settings_PlatformImpl26SettingsListViewController new];
+    [defaults loadViewIfNeeded];
+    [defaults viewDidLayoutSubviews];
+    CHECK([defaults.list.backgroundColor isEqual:UIColor.blackColor], @"%@: standalone Settings lost its black surface", tag);
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+    back.accessibilityIdentifier = @"Encore.Button.Tertiary";
+    [back setTitle:@"<" forState:UIControlStateNormal];
+    back.frame = CGRectMake(16, 18, 44, 44);
+    [defaults.view addSubview:back];
+    UILabel *title = label(@"저장 위치", 17, UIFontWeightBold, UIColor.whiteColor);
+    title.frame = CGRectMake(64, 18, width - 128, 44);
+    [defaults.view addSubview:title];
+    __weak UINavigationController *weakNav = nav;
+    __block BOOL animated = NO;
+    [manage addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        [weakNav pushViewController:defaults animated:animated];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [back addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        [weakNav popViewControllerAnimated:animated];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    NSArray<UIView *> *owned = @[findById(container, @"SGR.SavedIn.CloseButton"),
+                                 findById(container, @"SGR.SavedIn.TopTitle"),
+                                 findById(container, @"SGR.SavedIn.DoneButton"),
+                                 findById(container, @"SGR.SavedIn.NewPlaylistButton")];
+    tapInSheet(sheet, manage, tag);
+    [nav.view layoutIfNeeded];
+    HARNESS_AWAIT(nav.topViewController == defaults && back.window != nil);
+    [defaults viewDidLayoutSubviews];
+    CHECK([defaults.list.backgroundColor isEqual:UIColor.clearColor], @"%@: Manage list covers the sheet", tag);
+    for (UIView *view in owned) CHECK(view.hidden, @"%@: %@ overlaps pushed defaults", tag, view);
+    [container setNeedsLayout];
+    [container layoutIfNeeded];
+    CHECK(back.alpha == 1 && back.enabled && !back.hidden && source.alpha == 0 && !title.hidden,
+          @"%@: pushed controls restyled as Saved in", tag);
+    [defaults viewDidLayoutSubviews];
+    CHECK(!defaults.list.opaque && [defaults.list.backgroundColor isEqual:UIColor.clearColor], @"%@: layout repainted the Manage list black", tag);
+    tapInSheet(sheet, back, tag);
+    [nav.view layoutIfNeeded];
+    [container layoutIfNeeded];
+    HARNESS_AWAIT(nav.topViewController == root && main.window != nil);
+    // Spotify completes its fade after the final ATPContainerView layout.
+    NSArray<UIControl *> *originals = @[container.cancelButton, container.doneTopButton, source];
+    for (UIControl *native in originals) {
+        native.hidden = NO;
+        native.userInteractionEnabled = YES;
+        native.alpha = 1;
+        CHECK(native.alpha == 0 && !native.userInteractionEnabled && ![native hitTest:CGPointZero withEvent:nil],
+              @"%@: %@ reappeared after Back", tag, native);
+    }
+    for (UIView *view in owned) {
+        CHECK(!view.hidden && view.window, @"%@: %@ not restored after pop", tag, view);
+        if ([view isKindOfClass:UIControl.class]) tapInSheet(sheet, (UIControl *)view, tag);
+    }
+    animated = YES;
+    for (NSNumber *rtl in @[@YES, @NO]) {
+        window.traitOverrides.layoutDirection = rtl.boolValue ? UITraitEnvironmentLayoutDirectionRightToLeft : UITraitEnvironmentLayoutDirectionLeftToRight;
+        for (NSNumber *height in @[@797, @300]) {
+            NSString *phase = [NSString stringWithFormat:@"%@/rtl=%@/height=%@", tag, rtl, height];
+            resizeSheet(height);
+            dispatch_block_t checkCovered = ^{
+                [container setNeedsLayout];
+                [container layoutIfNeeded];
+                for (UIView *view in owned) {
+                    CHECK(view.hidden && ![view hitTest:CGPointZero withEvent:nil],
+                          @"%@: %@ overlapped Manage during navigation", phase, view);
+                }
+                for (UIView *native in originals) {
+                    CHECK(native.alpha == 0 && !native.userInteractionEnabled, @"%@: native %@ exposed", phase, native);
+                }
+            };
+            BOOL (^sampleFade)(void) = ^{
+                BOOL fading = YES;
+                for (UIControl *native in originals) {
+                    CALayer *layer = native.layer.presentationLayer;
+                    if (layer.opacity <= 0) fading = NO;
+                    CHECK(layer.hidden || layer.opacity == 0 || (layer.mask && CGRectIsEmpty(layer.mask.bounds)),
+                          @"%@: native %@ visible at opacity %f", phase, native, layer.opacity);
+                }
+                return fading;
+            };
+            dispatch_block_t startFade = ^{
+                checkCovered();
+                CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+                fade.fromValue = @0;
+                fade.toValue = @1;
+                fade.duration = nav.transitionCoordinator.transitionDuration;
+                for (UIControl *native in originals) {
+                    native.alpha = 1;
+                    [native.layer addAnimation:fade forKey:@"nativeFade"];
+                }
+                HARNESS_AWAIT(sampleFade() && nav.transitionCoordinator);
+            };
+            tapInSheet(sheet, manage, phase);
+            HARNESS_AWAIT(nav.transitionCoordinator.isAnimated && back.window);
+            startFade();
+            HARNESS_AWAIT((sampleFade(), !nav.transitionCoordinator && nav.topViewController == defaults));
+            if (!rtl.boolValue && height.doubleValue == 300) {
+                SGInteractiveBack *gesture = [SGInteractiveBack new];
+                nav.delegate = gesture;
+                [nav popViewControllerAnimated:YES];
+                HARNESS_AWAIT(nav.transitionCoordinator.isInteractive && main.window && back.window);
+                [gesture updateInteractiveTransition:0.5];
+                startFade();
+                [gesture cancelInteractiveTransition];
+                HARNESS_AWAIT((sampleFade(), !nav.transitionCoordinator && nav.topViewController == defaults && back.window));
+                nav.delegate = nil;
+                checkCovered();
+            }
+            tapInSheet(sheet, back, phase);
+            HARNESS_AWAIT(nav.transitionCoordinator.isAnimated && nav.topViewController == root && main.window && back.window);
+            startFade();
+            HARNESS_AWAIT((sampleFade(), !nav.transitionCoordinator && !back.window));
+            for (UIView *view in owned) {
+                CHECK(view.window && !view.hidden && view.alpha > 0, @"%@: %@ not restored", phase, view);
+            }
+            checkNonOverlappingAndTappable(container, owned.lastObject, manage, list, &creates, phase);
+        }
+    }
+    animated = NO;
+    if (width == kWidth) {
+        UIControl *headerNew = (id)findById(main.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton");
+        headerNew.hidden = NO;
+        sheet.action.text = @"새 플레이리스트";
+        sheet.manageLabel.text = @"관리";
+        sheet.action.frame = CGRectMake(0, 0, 83, 32);
+        sheet.manageLabel.frame = CGRectMake(28, 0, 18, 32);
+        headerNew.translatesAutoresizingMaskIntoConstraints = manage.translatesAutoresizingMaskIntoConstraints = NO;
+        [NSLayoutConstraint activateConstraints:@[
+            [headerNew.leftAnchor constraintEqualToAnchor:main.header.leftAnchor constant:227],
+            [headerNew.topAnchor constraintEqualToAnchor:main.header.topAnchor],
+            [headerNew.widthAnchor constraintEqualToConstant:83],
+            [headerNew.heightAnchor constraintEqualToConstant:32],
+            [manage.leftAnchor constraintEqualToAnchor:main.header.leftAnchor constant:325],
+            [manage.topAnchor constraintEqualToAnchor:main.header.topAnchor],
+            [manage.widthAnchor constraintEqualToConstant:46],
+            [manage.heightAnchor constraintEqualToConstant:32]
+        ]];
+        __block NSUInteger headerTaps = 0;
+        [headerNew addAction:[UIAction actionWithHandler:^(UIAction *action) { headerTaps++; }]
+           forControlEvents:UIControlEventTouchUpInside];
+        sheet.dropShadowView.frame = CGRectMake(0, 47, width, 797);
+        for (UIView *part in @[sheet.dropShadowClippingView, sheet.sheetView, sheet.washWrapper, container]) {
+            part.frame = part.superview.bounds;
+        }
+        layOut(sheet);
+        [container layoutIfNeeded];
+        UIControl *createAction = readableHeaderAction(main.header, @"새 플레이리스트");
+        UIControl *manageAction = readableHeaderAction(main.header, @"관리");
+        checkNonOverlappingAndTappable(container, createAction, manageAction, list, &headerTaps, tag);
+        tapInSheet(sheet, manageAction, tag);
+        HARNESS_AWAIT(nav.topViewController == defaults && back.window != nil);
+        sg_reduceTransparency = YES;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+        [defaults viewDidLayoutSubviews];
+        CHECK([defaults.list.backgroundColor isEqual:UIColor.clearColor], @"%@: Manage re-entry obscured the solid backing", tag);
+        checkSheetSurface(sheet, tag);
+        sg_reduceTransparency = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+        tapInSheet(sheet, back, tag);
+        HARNESS_AWAIT(nav.topViewController == root && main.window != nil);
+    }
+    window.frame = savedFrame;
+    window.rootViewController.view.frame = window.bounds;
+}
+
+static void checkIPadSecondOpenShift(UIWindow *window, BOOL rtl) {
+    CGRect savedWindowFrame = window.frame;
+    CGFloat iPadSheetWidth = 540, iPadSheetHeight = 300;
+    window.frame = CGRectMake(0, 0, iPadSheetWidth, 844);
+    window.rootViewController.view.frame = window.bounds;
+    window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    window.traitOverrides.layoutDirection = rtl ? UITraitEnvironmentLayoutDirectionRightToLeft : UITraitEnvironmentLayoutDirectionLeftToRight;
+    NSString *dir = rtl ? @"rtl" : @"ltr";
+
+    NSMutableArray<NSDictionary *> *compactRows = [NSMutableArray arrayWithObjects:
+        @{@"kind": @"Playlist", @"eyebrow": @"기본", @"title": @"좋아요 표시한 곡", @"indicator": @"add", @"saved": @YES},
+        @{@"kind": @"Playlist", @"title": @"느린", @"subtitle": @"곡 24개", @"indicator": @"add", @"saved": @NO},
+        @{@"kind": @"Playlist", @"title": @"빠른", @"subtitle": @"곡 30개", @"indicator": @"add", @"saved": @NO},
+        @{@"kind": @"Playlist", @"title": @"팝", @"subtitle": @"곡 9개", @"indicator": @"add", @"saved": @NO},
+        nil];
+    for (NSInteger i = 4; i < 10; i++) {
+        [compactRows addObject:@{@"kind": @"Playlist", @"title": [NSString stringWithFormat:@"플레이리스트 %ld", (long)i],
+                                 @"subtitle": @"곡 12개", @"indicator": @"add", @"saved": @NO}];
+    }
+    NSArray<NSArray<NSDictionary *> *> *compactSections = @[compactRows];
+
+    // 1st open on 540pt iPad compact sheet (no search bar, Manage hidden).
+    SGHarnessSheet sheet = makeSheetWithSections(window, compactSections);
+    sheet.data.hideSearchHeader = YES;
+    sheet.dropShadowView.frame = CGRectMake(0, 47, iPadSheetWidth, iPadSheetHeight);
+    sheet.dropShadowClippingView.frame = sheet.dropShadowView.bounds;
+    sheet.sheetView.frame = sheet.dropShadowClippingView.bounds;
+    sheet.washWrapper.frame = sheet.sheetView.bounds;
+    sheet.container.frame = sheet.washWrapper.bounds;
+    _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView *container = (id)sheet.container;
+    _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *main = (id)sheet.sheet;
+    container.mainTop = 20;
+    main.headerTop = 0;
+    [sheet.titleWrap setSpotifyText:@"저장된 플레이리스트" size:17 weight:UIFontWeightBold color:UIColor.whiteColor];
+    UIControl *headerNew = (UIControl *)findById(main.header, @"SavedInHeaderAddToPlaylist.NewPlaylistButton");
+    findById(main.header, @"SavedInHeaderAddToPlaylist.ManageDefaultsButton").hidden = YES;
+    sheet.action.text = @"새 플레이리스트";
+    [sheet.list reloadData];
+    layOut(sheet);
+    HARNESS_AWAIT(sheet.list.visibleCells.count > 0);
+    NSString *firstTag = [NSString stringWithFormat:@"ipad540/%@/1st-open", dir];
+    CHECK(sheet.list.contentSize.height > CGRectGetHeight(sheet.list.bounds) + 100,
+          @"%@: list not genuinely scrollable (contentH=%.1f boundsH=%.1f)",
+          firstTag, sheet.list.contentSize.height, CGRectGetHeight(sheet.list.bounds));
+    checkNonOverlappingAndTappable(container, headerNew, nil, sheet.list, NULL, firstTag);
+    checkFirstRowUnclippedBelowTopBar(container, sheet.list, headerNew, firstTag);
+
+    // Dismiss -> 2nd open reusing controller/container/main/list inside a fresh sheet-view, with list starting at y=0,
+    // collapsed 0-height header, and stale +14pt contentOffset.y applied AFTER didMoveToWindow (B3).
+    [sheet.sheetView removeFromSuperview];
+    UIView *secondSheetView = [[UIView alloc] initWithFrame:sheet.dropShadowClippingView.bounds];
+    secondSheetView.accessibilityIdentifier = @"sheet-view";
+    secondSheetView.clipsToBounds = YES;
+    [sheet.washWrapper removeFromSuperview];
+    [secondSheetView addSubview:sheet.washWrapper];
+    [sheet.dropShadowClippingView addSubview:secondSheetView];
+    main.listStartsAtZero = YES;
+    main.headerHeight = 0;
+    sheet.list.contentOffset = CGPointMake(0, 14);
+    NSString *secondTag = [NSString stringWithFormat:@"ipad540/%@/2nd-open-reused", dir];
+    CHECK(sheet.list.contentSize.height > CGRectGetHeight(sheet.list.bounds) + 100 &&
+          fabs(sheet.list.contentOffset.y - 14.0) < 0.5,
+          @"%@: test setup failed to hold +14pt offset before SavedInSheet pass (offset=%.1f contentH=%.1f boundsH=%.1f)",
+          secondTag, sheet.list.contentOffset.y, sheet.list.contentSize.height, CGRectGetHeight(sheet.list.bounds));
+    layOut(sheet);
+    [sheet.list setNeedsLayout];
+    [sheet.list layoutIfNeeded];
+    CHECK(fabs(sheet.list.contentOffset.y) <= 0.5,
+          @"%@: stale post-didMoveToWindow contentOffset.y=%.1f not cleared", secondTag, sheet.list.contentOffset.y);
+    checkNonOverlappingAndTappable(container, headerNew, nil, sheet.list, NULL, secondTag);
+    checkFirstRowUnclippedBelowTopBar(container, sheet.list, headerNew, secondTag);
+
+    // Deliberate small user scroll (+14pt) after correction must survive theme/RT refreshes and repeated layouts.
+    sheet.list.contentOffset = CGPointMake(0, 14);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+    sg_reduceTransparency = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    sg_reduceTransparency = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    layOut(sheet);
+    [sheet.list setNeedsLayout];
+    [sheet.list layoutIfNeeded];
+    CHECK(fabs(sheet.list.contentOffset.y - 14.0) < 0.5,
+          @"%@: deliberate +14pt user scroll snapped back to %.1f after refresh", secondTag, sheet.list.contentOffset.y);
+
+    // 2nd open variant: fresh sheet with header absent, no visible action strip, mainTop=0, listStartsAtZero=YES,
+    // and ATPMainView laying out before ATPContainerView.
+    SGHarnessSheet headless = makeSheetWithSections(window, compactSections);
+    headless.data.hideSearchHeader = YES;
+    headless.dropShadowView.frame = CGRectMake(0, 47, iPadSheetWidth, iPadSheetHeight);
+    headless.dropShadowClippingView.frame = headless.dropShadowView.bounds;
+    headless.sheetView.frame = headless.dropShadowClippingView.bounds;
+    headless.washWrapper.frame = headless.sheetView.bounds;
+    headless.container.frame = headless.washWrapper.bounds;
+    _TtC34PlaylistCuration_AddToPlaylistImplP33_9751DD8B2AF413590376B80A8605FDF316ATPContainerView *hContainer = (id)headless.container;
+    _TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView *hMain = (id)headless.sheet;
+    hContainer.mainTop = 0;
+    hContainer.topNewPlaylistButton.hidden = YES;
+    [hMain.header removeFromSuperview];
+    hMain.header = nil;
+    hMain.listStartsAtZero = YES;
+    hMain.frame = hContainer.bounds;
+    [headless.list reloadData];
+    // Trigger ATPMainView layout before ATPContainerView lays out to verify pass-order bootstrap.
+    [hMain setNeedsLayout];
+    [hMain layoutIfNeeded];
+    [headless.list setNeedsLayout];
+    [headless.list layoutIfNeeded];
+    HARNESS_AWAIT(headless.list.visibleCells.count > 0);
+    NSString *headlessTag = [NSString stringWithFormat:@"ipad540/%@/2nd-open-no-header", dir];
+    checkFirstRowUnclippedBelowTopBar(hContainer, headless.list, nil, headlessTag);
+
+    // After clean presentation settles (no initial offset correction needed), deliberate small scrolls (+14pt, +40pt)
+    // must survive theme/RT refreshes and repeated layout passes without snapping back.
+    __block BOOL settledTurn = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ settledTurn = YES; });
+    HARNESS_AWAIT(settledTurn);
+    headless.list.contentOffset = CGPointMake(0, 14);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+    sg_reduceTransparency = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    sg_reduceTransparency = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    layOut(headless);
+    [headless.list setNeedsLayout];
+    [headless.list layoutIfNeeded];
+    CHECK(fabs(headless.list.contentOffset.y - 14.0) < 0.5,
+          @"%@: post-settle +14pt scroll snapped back to %.1f", headlessTag, headless.list.contentOffset.y);
+    headless.list.contentOffset = CGPointMake(0, 40);
+    layOut(headless);
+    CHECK(fabs(headless.list.contentOffset.y - 40.0) < 0.5,
+          @"%@: post-settle +40pt scroll snapped back to %.1f", headlessTag, headless.list.contentOffset.y);
+
+    window.frame = savedWindowFrame;
+    window.rootViewController.view.frame = window.bounds;
 }
 
 static void run(UIWindow *window) {
@@ -1609,10 +2875,21 @@ static void run(UIWindow *window) {
                           : [sg_mark isEqualToString:@"star"] ? SGRSavedMarkStar
                           : SGRSavedMarkSpotify;
     CHECK(SGRSavedMarkChosen() == wantMark, @"launch Saved mark %ld, want %ld (%@)", (long)SGRSavedMarkChosen(), (long)wantMark, sg_mark);
+    NSString *symbol = @{@"plain":@"checkmark", @"dot":@"circle.fill", @"heart":@"heart.fill",
+                         @"star":@"star.fill", @"default":@"checkmark.circle.fill"}[sg_mark];
+    NSString *image = SGSavedBadge().image.description;
+    CHECK([image containsString:symbol] && (wantMark == SGRSavedMarkSpotify || ![image containsString:@"checkmark.circle"]),
+          @"%@ saved badge: got %@, want %@", sg_mark, image, symbol);
     checkFirstSave(window);
     checkOutsideSheetUnchanged(window);
     checkSheet(window, NO);
     checkSheet(window, YES);
+    checkNewPlaylistNonOverlap(window, NO);
+    checkNewPlaylistNonOverlap(window, YES);
+    checkEmbeddedNavigation(window, kWidth);
+    checkEmbeddedNavigation(window, 540);
+    checkIPadSecondOpenShift(window, NO);
+    checkIPadSecondOpenShift(window, YES);
     BOOL legacy = [sg_mode isEqualToString:@"legacy"];
     CHECK(legacy ? sg_sheetPaneSurfaces > 0 : sg_sheetPaneSurfaces == 0,
           @"%@: SGRSheetPaneSurface called %lu times", sg_mode, (unsigned long)sg_sheetPaneSurfaces);

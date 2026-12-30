@@ -97,6 +97,7 @@ extern void SGRHarnessLookupFailed(void);
 #import "Redesigned/Kit/SGRGlyph.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/ImageFraming/SGImageFraming.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/Kit/SGRField.h"
@@ -104,6 +105,7 @@ extern void SGRHarnessLookupFailed(void);
 #import "Redesigned/Lyrics/MeaningSheet.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
 #import "Core/SGPrefs.h"
+#import "Core/SGPowerMode.h"
 #import "Core/SGViewTree.h"
 #import "Redesigned/Kit/SGRFluid.h"
 #import "Settings/SGModPage.h"
@@ -124,6 +126,9 @@ CFAbsoluteTime SGRHarnessAdvanceWall(int64_t milliseconds) {
 }
 
 @interface SGRPlayerMotionView : UIView
+@property(nonatomic, copy) NSString *framingAlbum;
+- (void)stagePoster:(UIImage *)image;
+- (void)showFullWidth:(UIImage *)image animated:(BOOL)animated;
 - (void)playFile:(NSURL *)file poster:(UIImage *)poster;
 @end
 
@@ -542,7 +547,7 @@ static NSString *colorName(UIImage *image) {
     CGContextRef context = CGBitmapContextCreate(px, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
     CGFloat w = CGImageGetWidth(image.CGImage), h = CGImageGetHeight(image.CGImage);
-    CGContextDrawImage(context, CGRectMake(-w / 2, -h / 2, w, h), image.CGImage);
+    CGContextDrawImage(context, CGRectMake(-floor(w / 2), -floor(h / 2), w, h), image.CGImage);
     CGContextRelease(context);
     int r = px[0] > 128, g = px[1] > 128, b = px[2] > 128;
     NSArray *names = @[@"black", @"blue", @"green", @"cyan", @"red", @"magenta", @"yellow", @"white"];
@@ -995,7 +1000,8 @@ static void configureMixBitmap(UICollectionViewCell *cell, NSInteger index) {
 // The progress bar's slider (01.txt:224), tracking without a touch so the harness can scrub it in code.
 @interface _TtCO17NowPlaying_ECMKit11ProgressBar6Slider : UISlider {
 @public
-    struct { float speed; uint8_t absent; } animationSpeed;
+    // 921003040: Float? at +48, model at +112, seekHandler at +176 (before Swift ivar sliding).
+    struct { float speed; uint8_t absent; uint8_t interveningFields[59]; } animationSpeed;
     uint8_t model[64];
     void *seekHandler;
 }
@@ -1243,6 +1249,7 @@ static void loadLyrics(void) {
     if ([scenario() isEqual:@"lyric-line-ownership"])
         texts = @[@"Short", @"A longer phrase that cannot possibly fit onto one row of the available width"];
     if ([scenario() hasPrefix:@"lyric-line-chip"]) texts = @[@"Now I don't want you calling me baby now"];
+    if ([scenario() hasPrefix:@"lyric-line-bar"]) texts = @[@"ea"];
     if ([scenario() isEqual:@"lyric-line-chip-live"] || [scenario() hasPrefix:@"lyric-line-bar"])
         texts = [texts arrayByAddingObject:@"Second verse"];
     BOOL longFirst = [scenario() isEqual:@"lyric-line-long"];
@@ -1773,6 +1780,7 @@ static void checkPreviewFade(UIView *host, UIView *tilt, UIImageView *bitmap) {
     UIView *durationView = box(bottom, UIView.class, CGRectMake(0, 64, W, 40), nil);
     BOOL barLine = [scenario() hasPrefix:@"lyric-line-bar"];
     if (barLine) {
+        self.window.traitOverrides.displayScale = 3;
         // PlayerFooter normally places the rail 37 pt below the artist's last line.
         infoView.frame = CGRectOffset(infoView.frame, 0, -16);
         box(durationView, UISlider.class, CGRectMake(24, 0, W - 48, 22), @"SPTNowPlayingSliderV2");
@@ -2622,10 +2630,32 @@ static void checkPreviewFade(UIView *host, UIView *tilt, UIImageView *bitmap) {
                 HARNESS_CHECK(CGRectGetMinY(slot) > CGRectGetMaxY([host convertRect:artist.bounds fromView:artist]));
                 HARNESS_CHECK(CGRectGetMaxY(slot) <= CGRectGetMidY(rail) - 8 && CGRectGetMinX(slot) == row.origin.x);
                 HARNESS_CHECK(CGRectIsNull(SGRPlayerVisibleClipLineIn(host)) == ![scenario() hasSuffix:@"-clip"]);
-                HARNESS_CHECK([words.attributedText attribute:NSShadowAttributeName atIndex:0 effectiveRange:nil]);
+                NSShadow *shadow = [words.attributedText attribute:NSShadowAttributeName atIndex:0 effectiveRange:nil];
+                HARNESS_CHECK(shadow);
+                NSAttributedString *filled = [[NSAttributedString alloc] initWithString:@"ea" attributes:@{
+                    NSFontAttributeName:words.font, NSForegroundColorAttributeName:UIColor.whiteColor, NSShadowAttributeName:shadow
+                }];
+                UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+                format.scale = self.window.traitCollection.displayScale;
+                UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:words.bounds.size format:format];
+                NSData *(^glyphs)(NSAttributedString *) = ^NSData *(NSAttributedString *text) {
+                    return [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                        [text drawAtPoint:CGPointZero];
+                    }];
+                };
+                HARNESS_CHECK([glyphs(words.attributedText) isEqual:glyphs(filled)]);
                 HARNESS_CHECK([line pointInside:CGPointMake(6, 8) withEvent:nil]);
                 HARNESS_CHECK(![line pointInside:[line convertPoint:CGPointMake(36, 1) fromView:durationView] withEvent:nil]);
                 HARNESS_CHECK([[(NSTimer *)[line valueForKey:@"timer"] fireDate] timeIntervalSinceNow] > 50);
+                if ([scenario() isEqual:@"lyric-line-bar-clip"]) {
+                    tilt.hidden = YES;
+                    HARNESS_CHECK(!SGRPlayerShowingCover());
+                    SGRSetPlayerLineSmall(YES);
+                    HARNESS_CHECK(line.alpha == 1 && words.text.length && CGRectGetMaxY(line.frame) < CGRectGetMinY(row));
+                    SGRSetPlayerLineCompact();
+                    HARNESS_CHECK(line.alpha == 1 && CGRectEqualToRect(line.frame, slot));
+                    tilt.hidden = NO;
+                }
                 NSArray *sheet = SGKaraokeLinesForTrack(SGKaraokePlayingTrack());
                 SGRHarnessPlayFrom(60200);
                 [(id<SGPlayerStateObserver>)line playerStateDidChange:SGPlayerState()];
@@ -3523,7 +3553,16 @@ static void logLandscape(NSString *step, BOOL wantAlone) {
         @[PLAYER_GATE(SGRPlayerLyricsOpen() && !HarnessLyricsMoving() &&
                       [[landscapeScreen() valueForKeyPath:@"lyrics.extrasBox"] window] &&
                       ![[landscapeScreen() valueForKeyPath:@"lyrics.extrasBox"] isHidden]), ^{
-            checkMicFade([landscapeScreen() valueForKey:@"lyrics"]);
+            UIViewController *screen = landscapeScreen();
+            SGRKaraokeView *lyrics = [screen valueForKey:@"lyrics"];
+            checkMicFade(lyrics);
+            HARNESS_CHECK([lyrics valueForKey:@"link"]);
+            [screen setValue:@YES forKey:@"mixerOpen"];
+            HARNESS_CHECK(![lyrics valueForKey:@"link"] && ![[lyrics valueForKey:@"holdingAwake"] boolValue]);
+            SGKaraokeLine *next = SGKaraokeLinesForTrack(SGKaraokePlayingTrack())[1];
+            SGRHarnessPlayFrom(next.start + 100);
+            [screen setValue:@NO forKey:@"mixerOpen"];
+            HARNESS_CHECK([lyrics valueForKey:@"link"] && [[lyrics valueForKey:@"focus"] integerValue] == 1);
             SGLyricsMeaning *meaning = [SGLyricsMeaning new];
             meaning.author = SGLyricsMeaningByArtist;
             meaning.body = @"A line of the harness's song, explained at the length Genius explains one, so the card has a body to show and to wrap.";
@@ -3685,6 +3724,34 @@ static void logLandscape(NSString *step, BOOL wantAlone) {
 // Issue #58: after a switch to another album the field kept the last one's picture until the next track.
 - (void)runArtworkChecks {
     harnessMotion = allowMotion;
+    @autoreleasepool {
+        SGRPlayerMotionView *canvas = [[SGRPlayerMotionView alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
+        canvas.traitOverrides.displayScale = 3;
+        UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+        format.scale = 1;
+        UIImage *poster = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(90, 160) format:format]
+            imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                [UIColor.whiteColor setFill];
+                UIRectFill(CGRectMake(0, 0, 90, 160));
+                [UIColor.cyanColor setFill];
+                UIRectFill(CGRectMake(56, 0, 34, 160));
+                UIRectFill(CGRectMake(0, 100, 40, 60));
+            }];
+        [canvas stagePoster:poster];
+        [canvas layoutIfNeeded];
+        AVPlayerLayer *sharp = [canvas valueForKey:@"clip"];
+        CAReplicatorLayer *soft = [canvas valueForKey:@"soft"];
+        CAGradientLayer *mask = (CAGradientLayer *)soft.mask;
+        CALayer *copy = [canvas valueForKey:@"softPicture"];
+        [self expect:CGRectEqualToRect(sharp.frame, canvas.bounds) && copy.contents == (__bridge id)poster.CGImage &&
+                     CGRectEqualToRect(copy.bounds, sharp.frame) && !soft.hidden && soft.filters.count && soft.instanceCount == 1 &&
+                     CGRectContainsRect(soft.frame, canvas.bounds) && CGRectEqualToRect(mask.frame, soft.bounds) &&
+                     [mask.type isEqual:kCAGradientLayerAxial] && mask.locations.count == 2 &&
+                     mask.locations.firstObject.doubleValue > 0.4 && mask.locations.lastObject.doubleValue < 0.62
+                step:@"full-height Canvas stays sharp above and blurred across both edges behind controls"
+              detail:[NSString stringWithFormat:@"video %@, blur %@, ramp %@", NSStringFromCGRect(sharp.frame),
+                      NSStringFromCGRect(soft.frame), mask.locations]];
+    }
     extern void SGRHarnessSetMediaTime(CFTimeInterval time);
     __block NSArray *restingArt, *restingTitle;
     __block UIView *leaving, *neighbor;
@@ -4358,7 +4425,10 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
             [video.player seekToTime:CMTimeMake(736, 1000) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
             return;
         }
-        UIVisualEffectView *seam = [motion valueForKey:@"_seamBlur"];
+        UIVisualEffectView *seam = (id)firstOfClass(motion, @"UIVisualEffectView");
+        AVPlayerLayer *blurred = [motion valueForKey:@"softClip"];
+        [self expect:blurred.player && blurred.player == ((AVPlayerLayer *)clip).player && CGRectEqualToRect(blurred.frame, clip.frame)
+                step:@"the soft cover follows the same video and crop" detail:NSStringFromCGRect(blurred.frame)];
         UIView *slot = self->_cover.superview.superview.superview;
         checkCoverPixel(slot.layer, CGPointMake(.018*slot.bounds.size.width,CGRectGetMidY(slot.bounds)), 255,0,0, @"Canvas releases the ordinary crop");
         // The lyrics' blur is a filter on the clip, there only while the lyrics are up.
@@ -4391,8 +4461,7 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
                       NSStringFromCGRect(still.frame), NSStringFromCGRect(clip.frame), still.mask ? @"on the poster" : @"missing",
                       SGRPlayerField().motionHeld ? @"held" : @"moving", fieldCovered() ? @"its Fluid copies hidden" : @"its Fluid copies drawn"]];
         [self expect:!seam.effect && !lyricsBlurred step:@"no gray blur under the controls"
-              detail:[NSString stringWithFormat:@"seam blur %@, from %@ of the height, lyrics blur %@", seam.effect ? @"on" : @"off",
-                      [[seam.maskView.layer.sublayers.firstObject valueForKey:@"locations"] componentsJoinedByString:@" to "], lyricsBlurred ? @"on" : @"off"]];
+              detail:[NSString stringWithFormat:@"seam blur %@, lyrics blur %@", seam.effect ? @"on" : @"off", lyricsBlurred ? @"on" : @"off"]];
         // Dimmed by its brightness: HARNESS_DIM is what the clip in HARNESS_CANVAS_FILE should get (0.54 for white,
         // 0.10 for black), which the clip's own dim eases to 0.7 of (kDimSoften in PlayerMotion.x); the rule itself is checked at its ends.
         CAGradientLayer *dim = [motion valueForKey:@"_dim"];
@@ -4662,6 +4731,12 @@ static UIView *stillView(void) {
 static CGImageRef stillPicture(void) {
     return (__bridge CGImageRef)((CALayer *)[stillView() valueForKey:@"_still"]).contents;
 }
+static NSString *stillBand(CGImageRef image, CGFloat fraction) {
+    CGImageRef pixel = CGImageCreateWithImageInRect(image, CGRectMake(floor(CGImageGetWidth(image)*fraction), CGImageGetHeight(image)/2, 1, 1));
+    NSString *name = colorName([UIImage imageWithCGImage:pixel]);
+    CGImageRelease(pixel);
+    return name;
+}
 
 // The scrim any motion view draws over the status bar and the header's controls: its top opacity and height, or
 // nil where none shows.
@@ -4684,6 +4759,7 @@ static NSString *stillName(void) {
 // clip, and every rule the still follows. HARNESS_CANVAS_FILE is the clip a later Canvas brings.
 - (void)runStillChecks {
     seedWallpaper();
+    NSString *album = @"spotify:album:0000000000000000000087";
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     void (^setStill)(BOOL) = ^(BOOL on) {
         [store setBool:on forKey:SGRKeyPlayerAnimatedStill];
@@ -4700,6 +4776,7 @@ static NSString *stillName(void) {
     };
     __block UIView *first = nil;
     __block BOOL lowPower = NO, powerHandled = NO;
+    id priorOptimization = [store objectForKey:SGKeyOptimizeLowPower];
     __block NSUInteger ticketsStarted = 0, ticketsBefore = 0;
     __block SGRHarnessPicture *lateB, *lateC, *lateE;
     UIImage *green = solidPixels(UIColor.greenColor, 600), *blue = solidPixels(UIColor.blueColor, 600),
@@ -4739,14 +4816,14 @@ static NSString *stillName(void) {
                   detail:[NSString stringWithFormat:@"%@, want %@", scrimShown() ?: @"none", want]];
             first = still;
         }],
-        @[PLAYER_GATE(stillView() && fieldCovered() && !((UIVisualEffectView *)[stillView() valueForKey:@"_seamBlur"]).effect), ^{
+        @[PLAYER_GATE(stillView() && fieldCovered()), ^{
             UIView *slot = self->_cover.superview.superview.superview;
             checkCoverPixel(slot.layer, CGPointMake(.018 * slot.bounds.size.width,CGRectGetMidY(slot.bounds)), 255,0,0, @"ordinary crop yields to full-screen motion");
             CGPoint sample = [self.window convertPoint:CGPointMake(CGRectGetMidX(slot.bounds),CGRectGetMidY(slot.bounds)) fromView:slot];
             NSArray *rgba = [pixelAtPoint(self.window,sample) componentsSeparatedByString:@","];
             [self expect:[rgba[0] intValue] < 10 && [rgba[1] intValue] > 64 && [rgba[2] intValue] > 64
                   step:@"full-screen cyan still is visible at the ordinary cover" detail:[rgba componentsJoinedByString:@","]];
-            UIVisualEffectView *seam = [stillView() valueForKey:@"_seamBlur"];
+            UIVisualEffectView *seam = (id)firstOfClass(stillView(), @"UIVisualEffectView");
             [self expect:stillView() && fieldCovered() && !seam.effect step:@"faded in" detail:[NSString stringWithFormat:@"field %@, seam blur %@",
                   fieldCovered() ? @"covered" : @"drawn", seam.effect ? @"on" : @"off"]];
             HARNESS_CHECK(SGRPlayerCoverHidden());
@@ -4807,13 +4884,38 @@ static NSString *stillName(void) {
         }],
         @[PLAYER_GATE([stillName() isEqualToString:@"magenta 300 px"]), ^{
             [self expect:[stillName() isEqualToString:@"magenta 300 px"] step:@"the 300 px cover came late" detail:stillName()];
+            SGRHarnessReportAlbum(album);
+            HARNESS_CHECK(SGImageFramingSave(SGImageFramingAlbum, album, (SGImageFraming){0.5,0.5,0.5}));
+        }],
+        @[PLAYER_GATE(stillPicture() && stillPicture() == SGRNowPlayingArtwork(NULL, NULL).CGImage &&
+                      [stillBand(stillPicture(), 0.1) isEqual:@"black"]), ^{
+            HARNESS_CHECK([stillBand(stillPicture(), 0.3) isEqual:@"magenta"]);
+            SGRPlayerMotionView *wide = [[SGRPlayerMotionView alloc] initWithFrame:CGRectMake(0,0,240,320)];
+            wide.traitOverrides.displayScale = 2;
+            [wide showFullWidth:SGRNowPlayingArtwork(NULL, NULL) animated:NO];
+            [wide layoutIfNeeded];
+            HARNESS_CHECK(((CALayer *)[wide valueForKey:@"still"]).contents == (__bridge id)stillPicture());
             // Its Canvas turns up: the clip replaces the still.
             setenv("HARNESS_CANVAS", [NSString stringWithFormat:@"https://canvas.harness/still-%d.mp4", getpid()].UTF8String, 1);
             SGRHarnessSetTrack(@"spotify:track:harnessE", imageURI(@"eeee"), NO);
+            SGRHarnessReportAlbum(album);
         }],
         @[PLAYER_GATE(SGRPlayerMotionShowing() && [motionView() valueForKey:@"_player"] && !stillView()), ^{
             UIView *motion = motionView();
             BOOL clip = SGRPlayerMotionShowing() && motion && [motion valueForKey:@"_player"] && !stillView();
+            [motion layoutIfNeeded];
+            CALayer *still = [motion valueForKey:@"still"], *video = [motion valueForKey:@"clip"];
+            UIImage *poster = nil;
+            HARNESS_CHECK(SGRPlayerMotionClip(&poster) && poster && CGRectEqualToRect(video.frame, still.bounds));
+            HARNESS_CHECK(still.contents == (__bridge id)poster.CGImage);
+            SGRPlayerMotionView *chosen = [[SGRPlayerMotionView alloc] initWithFrame:CGRectMake(0,0,240,320)];
+            chosen.traitOverrides.displayScale = 2;
+            chosen.framingAlbum = album;
+            [chosen stagePoster:magenta];
+            [chosen layoutIfNeeded];
+            CALayer *chosenVideo = [chosen valueForKey:@"clip"];
+            HARNESS_CHECK(CGRectEqualToRect(chosenVideo.frame, CGRectMake(40,80,160,160)));
+            SGImageFramingClear(SGImageFramingAlbum, @[album]);
             [self expect:clip step:@"a clip came late" detail:clip ? @"the clip over the still's place" : stillName()];
             [self expect:clip && !scrimShown() step:@"no scrim over the clip" detail:scrimShown() ?: @"none"];
             unsetenv("HARNESS_CANVAS");
@@ -4843,8 +4945,8 @@ static NSString *stillName(void) {
         }],
         @[PLAYER_GATE([stillName() isEqualToString:@"cyan 600 px"]), ^{
             [self expect:[stillName() isEqualToString:@"cyan 600 px"] step:@"back from the Visualizer" detail:stillName()];
-            // Low Power Mode, which the process is made to report (Reduce Motion and serious heat take the same path,
-            // motionAllowed): video clips are held off, while the static full-screen still stays shown.
+            // Isolate the system video hold from the optional optimization that also suppresses stills.
+            SGSetEnabled(SGKeyOptimizeLowPower, NO);
             Class info = object_getClass(NSProcessInfo.processInfo);
             for (NSString *name in @[@"isLowPowerModeEnabled", @"lowPowerModeEnabled"]) {
                 Method method = class_getInstanceMethod(info, NSSelectorFromString(name));
@@ -4903,6 +5005,8 @@ static NSString *stillName(void) {
                   detail:[NSString stringWithFormat:@"%@, scrim %@", ordinary() ? @"the ordinary cover" : stillName(), scrimShown() ?: @"none"]];
             unsetenv("HARNESS_CANVAS");
             lowPower = NO;
+            [store setObject:priorOptimization forKey:SGKeyOptimizeLowPower];
+            SGPrefsChanged();
             [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:nil];
             // Square 1:1 clip plays full-screen (>= 4:3, cover hidden, no scrim) when still switch is on,
             // and moves cleanly back to inCover when toggled off.
@@ -4968,18 +5072,41 @@ static NSString *stillName(void) {
             SGFixtureAlbum = @"spotify:album:0000000000000000000088";
             SGFixtureStill = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
             HARNESS_CHECK([UIImagePNGRepresentation(magenta) writeToURL:SGFixtureStill atomically:YES]);
+            HARNESS_CHECK(SGImageFramingSave(SGImageFramingAlbum, SGFixtureAlbum, (SGImageFraming){0.5,0.5,0.5}));
             SGRHarnessReportAlbum(SGFixtureAlbum);
             setStill(YES);
         }],
         @[PLAYER_GATE([stillName() isEqual:@"magenta 300 px"]), ^{
             extern NSString *SGFixtureAlbum;
             extern NSURL *SGFixtureStill;
+            HARNESS_CHECK([stillBand(stillPicture(), 0.1) isEqual:@"magenta"]);
+            SGImageFramingClear(SGImageFramingAlbum, @[SGFixtureAlbum]);
             HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:SGFixtureStill error:nil]);
             SGFixtureStill = nil;
             [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:SGFixtureAlbum
                 userInfo:@{SGAlbumCoverChangeKindKey:SGAlbumCoverChangeStill}];
             [self expect:!SGRNowPlayingArtwork(NULL, NULL) && !stillPicture() && !SGRPlayerMotionShowing()
                     step:@"revoked still withdraws from the paused player without replacement artwork" detail:stillName()];
+            SGFixtureAlbum = @"spotify:album:0000000000000000000099";
+            SGFixtureStill = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+            HARNESS_CHECK([UIImagePNGRepresentation(green) writeToURL:SGFixtureStill atomically:YES]);
+            SGRHarnessReportAlbum(SGFixtureAlbum);
+        }],
+        @[PLAYER_GATE([stillName() isEqual:@"green 600 px"]), ^{
+            extern NSString *SGFixtureAlbum;
+            HARNESS_CHECK(SGImageFramingSave(SGImageFramingAlbum, SGFixtureAlbum, (SGImageFraming){0.5,0.5,0.5}));
+        }],
+        @[PLAYER_GATE(stillPicture() && [stillBand(stillPicture(), 0.1) isEqual:@"black"]), ^{
+            extern NSString *SGFixtureAlbum;
+            HARNESS_CHECK([stillBand(stillPicture(), 0.3) isEqual:@"green"]);
+            HARNESS_CHECK(SGImageFramingSave(SGImageFramingAlbum, SGFixtureAlbum, SGImageFramingDefault));
+        }],
+        @[PLAYER_GATE(stillPicture() && [stillBand(stillPicture(), 0.1) isEqual:@"green"]), ^{
+            extern NSString *SGFixtureAlbum;
+            extern NSURL *SGFixtureStill;
+            HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:SGFixtureStill error:nil]);
+            SGFixtureStill = nil;
+            SGFixtureAlbum = nil;
             NSLog(@"[harness] still checks: %lu of %lu right -- %@", (unsigned long)(self->_checks - self->_failures), (unsigned long)self->_checks,
                   self->_failures ? @"FAIL" : @"PASS");
             exit(self->_failures ? 1 : 0);
@@ -5425,7 +5552,23 @@ static void installSettingsWorkProbes(void) {
                 [defaults setObject:saved forKey:parent.key];
                 SGPrefsChanged();
             }
-            NSIndexPath *linePath = pathOf(rowTitled(@"Lyrics Line"));
+            SGModRow *line = rowTitled(@"Lyrics Line");
+            SGModRow *full = rowTitled(@"Full-screen single-line lyric");
+            HARNESS_CHECK(line.key && full.storeSwitch && full.readSwitch && !SGRPlayerLyricLineOn());
+            id savedFull = [defaults objectForKey:SGRKeyPlayerLyricLineFullScreen];
+            full.storeSwitch(YES);
+            HARNESS_CHECK(full.readSwitch() && SGRPlayerLyricLineFullScreenOn() && !stored(line.key));
+            full.storeSwitch(NO);
+            SGSetEnabled(line.key, YES);
+            if (line.changed) line.changed(YES);
+            HARNESS_CHECK(full.readSwitch() && stored(line.key));
+            full.storeSwitch(NO);
+            HARNESS_CHECK(!full.readSwitch() && [[defaults objectForKey:SGRKeyPlayerLyricLineFullScreen] isEqual:@NO]);
+            SGSetEnabled(line.key, NO);
+            if (line.changed) line.changed(NO);
+            [defaults setObject:savedFull forKey:SGRKeyPlayerLyricLineFullScreen];
+            SGPrefsChanged();
+            NSIndexPath *linePath = pathOf(line);
             SGModRow *size = rowTitled(@"Lyrics line size");
             HARNESS_CHECK([size.waitsOn isEqual:SGRKeyPlayerLyricLine]);
             HARNESS_CHECK(size && linePath && [pathOf(size) isEqual:[NSIndexPath indexPathForRow:linePath.row + 1 inSection:linePath.section]]);

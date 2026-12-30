@@ -559,6 +559,91 @@ static void checkRoots(void) {
     NSLog(@"Shader and font precedence passed across six roots; broken override and concurrent reload passed");
 }
 
+static void checkGalleryCapabilities(void) {
+    NSURL *file = [root URLByAppendingPathComponent:@"CloverShaders/Player/cap-probe.json"];
+    NSString *identifier = @"workshop:cap-probe";
+    SGPortShader *(^load)(NSString *, NSString *) = ^SGPortShader *(NSString *name, NSString *feature) {
+        NSString *msl = [@"vertex x demoVertex() fragment y demoFragment() " stringByAppendingString:feature];
+        NSDictionary *manifest = @{@"uses":@[@"hdr"], @"tags":@[@"ocean"]};
+        NSDictionary *package = @{@"shader":@{@"id":@"cap-probe", @"name":name, @"msl":msl, @"manifest":manifest}};
+        HARNESS_CHECK([[NSJSONSerialization dataWithJSONObject:package options:0 error:nil] writeToURL:file atomically:YES]);
+        SGShaderPortReloadLibrary();
+        HARNESS_AWAIT(!SGShaderPortLibraryLoading());
+        SGPortShader *shader = SGShaderPortPick(SGShaderPortSpotPlayer);
+        HARNESS_CHECK([shader.name isEqual:name]);
+        return shader;
+    };
+    dispatch_semaphore_t started = dispatch_semaphore_create(0), resume = dispatch_semaphore_create(0);
+    __block atomic_bool requested = false;
+    __block atomic_uint probeReads = 0, laterReads = 0;
+    Method getter = class_getInstanceMethod(SGPortShader.class, @selector(source));
+    IMP original = method_getImplementation(getter);
+    IMP probe = imp_implementationWithBlock(^NSString *(SGPortShader *shader) {
+        if ([shader.identifier isEqual:identifier] || [shader.identifier isEqual:@"Same"]) {
+            HARNESS_CHECK(atomic_load(&requested) && !NSThread.isMainThread);
+            if ([shader.identifier isEqual:identifier]) {
+                HARNESS_CHECK(atomic_fetch_add(&probeReads, 1) == 0);
+                dispatch_semaphore_signal(started);
+                HARNESS_CHECK(!dispatch_semaphore_wait(resume, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)));
+            } else HARNESS_CHECK(atomic_fetch_add(&laterReads, 1) == 0);
+        }
+        return ((id (*)(id, SEL))original)(shader, @selector(source));
+    });
+    method_setImplementation(getter, probe);
+    @try {
+        SGShaderPortSetPick(SGShaderPortSpotPlayer, identifier);
+        SGPortShader *first = load(@"First", @"tiltX");
+        SGCloverPicker *picker = (SGCloverPicker *)SGShaderPortSections()[1].rows.firstObject.page();
+        picker.activeFilter = SGPortGalleryFilterHDR;
+        picker.searchText = @"ocean";
+        [picker loadViewIfNeeded];
+        HARNESS_CHECK([picker.displayedShaders containsObject:first]);
+        atomic_store(&requested, true);
+        [picker viewDidAppear:NO];
+        HARNESS_AWAIT(!dispatch_semaphore_wait(started, DISPATCH_TIME_NOW));
+        picker.searchText = @"audio";
+        [picker reloadGallery];
+        HARNESS_CHECK(![picker.displayedShaders containsObject:first]);
+        SGPortShader *second = load(@"Second", @"demoSoundTexture");
+        atomic_store(&probeReads, 0);
+        dispatch_semaphore_signal(resume);
+        HARNESS_AWAIT(!dispatch_semaphore_wait(started, DISPATCH_TIME_NOW));
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        atomic_store(&requested, false);
+        dispatch_semaphore_signal(resume);
+        HARNESS_AWAIT([SGPortShaderCapabilities(second) containsObject:SGPortGalleryFilterAudio]);
+        HARNESS_CHECK(atomic_load(&laterReads) == 0);
+        HARNESS_CHECK(![SGPortShaderCapabilities(first) containsObject:SGPortGalleryFilterTilt]);
+        atomic_store(&requested, true);
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        HARNESS_AWAIT(atomic_load(&laterReads) == 1 && [picker.displayedShaders containsObject:second]);
+        HARNESS_CHECK(atomic_load(&probeReads) == 1);
+        HARNESS_CHECK([SGPortGalleryFilterShaders(@[second], SGPortGalleryFilterAudio, nil, nil) containsObject:second]);
+
+        [center postNotificationName:UISceneWillDeactivateNotification object:nil];
+        atomic_store(&requested, false);
+        atomic_store(&probeReads, 0);
+        atomic_store(&laterReads, 0);
+        SGPortShader *replacement = load(@"Replacement", @"demoSoundTexture");
+        HARNESS_CHECK(![picker.displayedShaders containsObject:replacement]);
+        atomic_store(&requested, true);
+        [center postNotificationName:UISceneDidActivateNotification object:nil];
+        HARNESS_AWAIT(!dispatch_semaphore_wait(started, DISPATCH_TIME_NOW));
+        [picker viewWillDisappear:NO];
+        [picker viewDidAppear:NO];
+        dispatch_semaphore_signal(resume);
+        HARNESS_AWAIT([picker.displayedShaders containsObject:replacement]);
+        HARNESS_CHECK(atomic_load(&probeReads) == 1 && atomic_load(&laterReads) == 1);
+        [picker viewWillDisappear:NO];
+    } @finally {
+        method_setImplementation(getter, original);
+        imp_removeBlock(probe);
+        SGShaderPortSetPick(SGShaderPortSpotPlayer, nil);
+        HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:file error:nil]);
+    }
+}
+
 static void checkCardImport(void) {
     NSURL *file = [root URLByAppendingPathComponent:@"Card.json"];
     NSMutableDictionary *style = [@{@"id":@"sample", @"engine":@1, @"css":@"body{color:white;}"} mutableCopy];
@@ -969,11 +1054,203 @@ static void checkZip(void) {
     HARNESS_CHECK(pack.player == 300 && !pack.failed);
 }
 
+@interface SGPortGalleryPreviewEngine : NSObject
+- (instancetype)initWithEligibility:(BOOL (^)(void))eligible;
+- (UIImage *)cachedThumbnailForShader:(SGPortShader *)shader;
+- (void)renderThumbnailForShader:(SGPortShader *)shader time:(float)time completion:(void (^)(UIImage *))completion;
+@end
+
+// The Catalyst command-line runner has no UIWindow.
+@interface ForegroundGallery : SGCloverPicker
+@end
+@implementation ForegroundGallery
+- (BOOL)previewEligible { return YES; }
+@end
+
+@interface SGCloverPicker (Harness)
+- (void)requestPreview:(UICollectionViewCell *)cell time:(float)time;
+@end
+
+static SGPortShader *galleryDraft(NSString *identifier, NSString *color) {
+    SGPortShader *shader = [SGPortShader new];
+    shader.identifier = identifier;
+    shader.source = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\n"
+        "vertex float4 port_vertex(uint i [[vertex_id]]) { return float4(float2((i<<1)&2u,i&2u)*2-1,0,1); }\n"
+        "fragment float4 port_fragment() { return float4(%@); }", color];
+    return shader;
+}
+
+static void checkCancelledFrame(void) {
+    __weak SGPortRenderer *released;
+    @autoreleasepool {
+        SGPortRenderer *renderer = [[SGPortRenderer alloc] initWithShader:galleryDraft(@"cancel", @"1,0,0,1")];
+        released = renderer;
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+            width:1 height:1 mipmapped:NO];
+        desc.usage = MTLTextureUsageRenderTarget;
+        id<MTLTexture> target = [renderer.device newTextureWithDescriptor:desc];
+        SGPortFrame frame = {.size={1,1}, .scale=1};
+        NSProgress *job = [NSProgress discreteProgressWithTotalUnitCount:1];
+        @autoreleasepool {
+            id<MTLCommandBuffer> command = [renderer draw:frame into:target opaque:YES];
+            HARNESS_CHECK(command);
+            SGPortCancelPreparation(job);
+            HARNESS_CHECK(!SGPortCommitPreparedCommand(command, job));
+            HARNESS_CHECK(command.status == MTLCommandBufferStatusNotEnqueued);
+        }
+        NSMutableArray *pending = [NSMutableArray array];
+        for (int i = 0; i < 3; i++) {
+            id<MTLCommandBuffer> command = [renderer draw:frame into:target opaque:YES];
+            HARNESS_CHECK(command);
+            [pending addObject:command];
+        }
+        HARNESS_CHECK(![renderer beginFrame]);
+        [pending removeAllObjects];
+    }
+    HARNESS_CHECK(!released);
+}
+
+static UIImage *galleryImage(SGPortGalleryPreviewEngine *engine, SGPortShader *shader) {
+    __block BOOL finished = NO;
+    __block UIImage *image;
+    [engine renderThumbnailForShader:shader time:0 completion:^(UIImage *result) {
+        image = result;
+        finished = YES;
+    }];
+    HARNESS_AWAIT(finished);
+    return image;
+}
+
+static void drainGallery(SGPortGalleryPreviewEngine *engine) {
+    __block BOOL drained = NO;
+    dispatch_async([engine valueForKey:@"queue"], ^{
+        dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+    });
+    HARNESS_AWAIT(drained);
+}
+
+static void checkGalleryPreviews(SGCloverPicker *picker) {
+    BOOL (^visible)(void) = ^BOOL{ return YES; };
+    SGPortGalleryPreviewEngine *engine = [[SGPortGalleryPreviewEngine alloc] initWithEligibility:visible];
+    [picker setValue:engine forKey:@"previews"];
+    SGPortShader *original = galleryDraft(@"workshop:same-name", @"1,0,0,1");
+    SGPortShader *replacement = galleryDraft(original.identifier, @"0,0,1,1");
+    UIImage *red = galleryImage(engine, original);
+    HARNESS_CHECK(red && ![engine cachedThumbnailForShader:replacement]);
+    UIImage *blue = galleryImage(engine, replacement);
+    HARNESS_CHECK(blue && ![UIImagePNGRepresentation(red) isEqual:UIImagePNGRepresentation(blue)]);
+    SGPortShader *bar = galleryDraft(original.identifier, @"1,0,0,1");
+    bar.spot = SGShaderPortSpotTabBar;
+    HARNESS_CHECK(![engine cachedThumbnailForShader:bar]);
+
+    SGPortShader *broken = galleryDraft(@"workshop:invalid", @"not_a_color");
+    HARNESS_CHECK(!galleryImage(engine, broken) && broken.problem);
+    NSUInteger attempts = SGPortCompilation().preparations;
+    [engine renderThumbnailForShader:broken time:1 completion:nil];
+    drainGallery(engine);
+    HARNESS_CHECK(SGPortCompilation().preparations == attempts);
+    SGPortShader *fixed = galleryDraft(broken.identifier, @"0,1,0,1");
+    withoutCommandQueue(^{ HARNESS_CHECK(!galleryImage(engine, fixed) && !fixed.problem); });
+    HARNESS_CHECK(galleryImage(engine, fixed));
+
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    attempts = SGPortCompilation().preparations;
+    [engine renderThumbnailForShader:bar time:0 completion:^(UIImage *image) { HARNESS_FAIL(@"resigned preview delivered"); }];
+    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    drainGallery(engine);
+    HARNESS_CHECK(![picker valueForKey:@"previews"] && SGPortCompilation().preparations == attempts);
+    [picker viewWillDisappear:NO];
+
+    engine = [[SGPortGalleryPreviewEngine alloc] initWithEligibility:visible];
+    [engine renderThumbnailForShader:original time:0 completion:^(UIImage *image) { HARNESS_FAIL(@"stale draft delivered"); }];
+    SGShaderPortReloadLibrary();
+    HARNESS_AWAIT(!SGShaderPortLibraryLoading());
+    drainGallery(engine);
+    HARNESS_CHECK(![engine cachedThumbnailForShader:original]);
+
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    CGSize size = CGSizeMake(1024, 1024);
+    UIImage *large = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [UIColor.redColor setFill];
+        UIRectFill((CGRect){CGPointZero, size});
+    }];
+    NSURL *asset = [root URLByAppendingPathComponent:@"gallery.png"];
+    HARNESS_CHECK([UIImagePNGRepresentation(large) writeToURL:asset atomically:YES]);
+    ForegroundGallery *foreground = [[ForegroundGallery alloc] initWithTitle:@"Gallery" intro:nil sections:@[] footer:nil];
+    foreground.searchText = @"zz_nonexistent_zz";
+    [foreground loadViewIfNeeded];
+    __weak SGPortRenderer *retained;
+    @autoreleasepool {
+        [foreground viewDidAppear:NO];
+        engine = [foreground valueForKey:@"previews"];
+        for (int i = 0; i < 7; i++) {
+            SGPortShader *shader = galleryDraft([NSString stringWithFormat:@"large-%d", i], @"1,1,1,1");
+            shader.imageFiles = @{@0:asset, @1:asset, @2:asset, @3:asset};
+            HARNESS_CHECK(galleryImage(engine, shader));
+        }
+        NSDictionary *cache = [engine valueForKey:@"renderers"];
+        id<MTLTexture> target = [engine valueForKey:@"target"];
+        NSUInteger bytes = target.allocatedSize;
+        for (SGPortRenderer *renderer in cache.allValues) {
+            HARNESS_CHECK(renderer.previewTextureBytes >= 4 * 160 * 160 * 4 && renderer.previewTextureBytes < 1024 * 1024);
+            bytes += renderer.previewTextureBytes;
+        }
+        HARNESS_CHECK(cache.count && bytes <= 2 * 1024 * 1024);
+        retained = cache.allValues.firstObject;
+        engine = nil;
+    }
+    HARNESS_CHECK(retained);
+    [center postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    HARNESS_AWAIT(!retained);
+    @autoreleasepool {
+        UICollectionViewCell *cell = [[NSClassFromString(@"SGPortGalleryCardCell") alloc] initWithFrame:CGRectMake(0, 0, 160, 160)];
+        [cell setValue:replacement forKey:@"shader"];
+        [foreground requestPreview:cell time:0];
+        UIImageView *preview = [cell valueForKey:@"preview"];
+        HARNESS_AWAIT(preview.image);
+        HARNESS_CHECK([UIImagePNGRepresentation(preview.image) isEqual:UIImagePNGRepresentation(blue)]);
+        engine = [foreground valueForKey:@"previews"];
+        NSDictionary *cache = [engine valueForKey:@"renderers"];
+        retained = cache.allValues.firstObject;
+        engine = nil;
+    }
+    HARNESS_CHECK(retained);
+    [foreground viewWillDisappear:NO];
+    HARNESS_AWAIT(!retained);
+}
+
+@interface SGPortBenchmarkController (Harness)
+- (void)runTapped;
+@end
+
 static void checkM7BenchmarkAndGallery(void) {
+    checkCancelledFrame();
     // Benchmark recommendation thresholds and real local Metal execution.
     HARNESS_CHECK(SGPortBenchmarkRecommendation(5.0, 9.0) == SGQuality);
     HARNESS_CHECK(SGPortBenchmarkRecommendation(14.0, 20.0) == SGBalanced);
     HARNESS_CHECK(SGPortBenchmarkRecommendation(25.0, 35.0) == SGBatterySaver);
+
+    SGPortBenchmarkController *controller = [SGPortBenchmarkController new];
+    __weak UIView *released;
+    NSProgress *detached;
+    @autoreleasepool {
+        released = controller.view;
+        [controller runTapped];
+        detached = [controller valueForKey:@"job"];
+        HARNESS_CHECK(detached && !detached.cancelled);
+        controller.view = nil;
+    }
+    HARNESS_CHECK(!released);
+    HARNESS_AWAIT(detached.cancelled && ![controller valueForKey:@"job"]);
+
+    NSProgress *interrupted = SGPortRunBenchmark(6, nil, ^(SGPortBenchmarkResult *result, NSString *error) {
+        HARNESS_FAIL(@"interrupted benchmark delivered");
+    });
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    HARNESS_CHECK(interrupted.cancelled);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
 
     __block SGPortBenchmarkResult *benchResult = nil;
     __block NSString *benchError = nil;
@@ -1011,7 +1288,6 @@ static void checkM7BenchmarkAndGallery(void) {
     HARNESS_CHECK(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterFavorites, nil, nil).count >= 1);
     HARNESS_CHECK(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterRecent, nil, nil).count >= 1);
     HARNESS_CHECK(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterBuiltIn, nil, nil).count >= 1);
-    HARNESS_CHECK(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterAudio, nil, nil).count >= 1);
     HARNESS_CHECK(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterAll, cid, nil).count == 1);
     HARNESS_CHECK(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterAll, nil, @"prism").count >= 1);
     HARNESS_CHECK(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterAll, nil, @"zz_nonexistent_zz").count == 0);
@@ -1067,9 +1343,9 @@ static void checkM7BenchmarkAndGallery(void) {
     [picker revealRowTitled:@"Off" identifier:nil];
     [picker viewWillAppear:NO];
     [picker viewDidAppear:NO];
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    HARNESS_AWAIT(SGPortGalleryFilterShaders(playerShaders, SGPortGalleryFilterAudio, nil, nil).count >= 1);
     [picker revealRowTitled:@"Prism (built-in)" identifier:@"builtin:prism"];
-    [picker viewWillDisappear:NO];
+    checkGalleryPreviews(picker);
     [picker.view removeFromSuperview];
 
     SGCloverPicker *lockPicker = (SGCloverPicker *)SGShaderPortSections()[1].rows.lastObject.page();
@@ -1090,6 +1366,123 @@ static void checkM7BenchmarkAndGallery(void) {
     SGShaderPortSetPick(SGShaderPortSpotPlayer, nil);
 }
 
+@interface PaletteFixture : NSObject
+@property(nonatomic) UIApplicationState applicationState;
+@property(nonatomic, copy) NSString *URI, *trackTitle, *artistName;
+@property(nonatomic, copy) NSDictionary *metadata;
+@end
+static PaletteFixture *fixture;
+@implementation PaletteFixture
+- (SPTPlayerTrack *)track { return (id)self; }
+@end
+
+@interface UIApplication (PaletteHost)
++ (UIApplication *)paletteHost;
+@end
+@implementation UIApplication (PaletteHost)
++ (UIApplication *)paletteHost { return (id)fixture; }
+@end
+
+static atomic_uint paletteDraws;
+static void drawPaletteImage(CGContextRef context, CGRect rect, CGImageRef image) {
+    HARNESS_CHECK(!NSThread.isMainThread);
+    atomic_fetch_add(&paletteDraws, 1);
+    CGContextDrawImage(context, rect, image);
+}
+
+#define sharedApplication paletteHost
+#define CGContextDrawImage drawPaletteImage
+#define SGRedesignedUI() NO
+#import "Redesigned/ShaderPort/SGRShaderPlayer.m"
+#undef SGRedesignedUI
+#undef CGContextDrawImage
+#undef sharedApplication
+
+static UIImage *paletteImage;
+static NSString *paletteID;
+static SGShaderPortFeed *paletteFeed;
+NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"PaletteFixtureArtwork";
+void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
+SPTPlayerState *SGPlayerState(void) { return (id)fixture; }
+NSString *SGURIString(id uri) { return uri; }
+NSInteger SGRAccentRGB(void) { return 0; }
+SGShaderPortFeed *SGShaderPortCurrentFeed(void) {
+    HARNESS_CHECK(NSThread.isMainThread);
+    return paletteFeed;
+}
+UIImage *SGRNowPlayingArtwork(NSString **track, NSString **identity) {
+    HARNESS_CHECK(NSThread.isMainThread);
+    if (track) *track = fixture.URI;
+    if (identity) *identity = paletteID;
+    return paletteImage;
+}
+
+static void drainPalette(void) {
+    __block BOOL drained = NO;
+    dispatch_async(paletteQueue, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+    });
+    HARNESS_AWAIT(drained);
+}
+
+static void checkPalette(UIImage *red, UIImage *blue) {
+    fixture = [PaletteFixture new];
+    fixture.URI = @"palette-track";
+    paletteFeed = [SGShaderPortFeed new];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    SGSetEnabled(SGKeyShaderPort, YES);
+    __block NSUInteger ready = 0;
+    id token = [center addObserverForName:SGShaderPortPaletteReadyNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        HARNESS_CHECK(NSThread.isMainThread && [note.object isEqual:fixture.URI]);
+        HARNESS_CHECK([paletteFeed.artworkID isEqual:paletteID] && paletteFeed.artwork == paletteImage);
+        ready++;
+    }];
+    paletteImage = red;
+    paletteID = @"first";
+    [center postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+    HARNESS_CHECK(paletteQueue != nil);
+    paletteImage = blue;
+    paletteID = @"replacement";
+    [center postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+    HARNESS_AWAIT(ready);
+    HARNESS_CHECK(ready == 1 && [paletteFeed.trackURI isEqual:fixture.URI]);
+    for (UIColor *color in @[paletteFeed.color0 ?: UIColor.clearColor, paletteFeed.color1 ?: UIColor.clearColor,
+                             paletteFeed.color2 ?: UIColor.clearColor, paletteFeed.barPrimary ?: UIColor.clearColor]) {
+        CGFloat r, g, b, a;
+        HARNESS_CHECK([color getRed:&r green:&g blue:&b alpha:&a] && r < .01 && g < .01 && b > .99 && a == 1);
+    }
+    CGFloat r, g, b, a;
+    HARNESS_CHECK([paletteFeed.barSecondary getRed:&r green:&g blue:&b alpha:&a] &&
+                  fabs(r-.24) < .01 && fabs(g-.24) < .01 && b > .99);
+    unsigned draws = atomic_load(&paletteDraws);
+    HARNESS_CHECK(draws > 0);
+    paletteImage = red;
+    for (NSNumber *state in @[@(UIApplicationStateInactive), @(UIApplicationStateBackground)]) {
+        fixture.applicationState = state.integerValue;
+        paletteID = state.stringValue;
+        [center postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+        drainPalette();
+        HARNESS_CHECK(ready == 1 && atomic_load(&paletteDraws) == draws);
+    }
+    fixture.applicationState = UIApplicationStateActive;
+    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_AWAIT(ready == 2);
+    HARNESS_CHECK([paletteFeed.color0 getRed:&r green:&g blue:&b alpha:&a] && r > .99 && b < .01);
+    draws = atomic_load(&paletteDraws);
+    paletteID = @"disabled";
+    [center postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+    SGSetEnabled(SGKeyShaderPort, NO);
+    [center postNotificationName:SGShaderPortDidChangeNotification object:nil];
+    drainPalette();
+    HARNESS_CHECK(atomic_load(&paletteDraws) > draws);
+    HARNESS_CHECK(ready == 2 && !paletteFeed.artwork && !paletteFeed.trackURI && !paletteFeed.color0 && !paletteFeed.barPrimary);
+    [center removeObserver:token];
+    paletteFeed = nil;
+    fixture = nil;
+    paletteImage = nil;
+    paletteID = nil;
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
     if (argc != 8) return 2;
     root = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
@@ -1106,6 +1499,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         checkFilmBars();
         checkCinemaShadersAndLoops();
         checkRoots();
+        checkGalleryCapabilities();
         checkCardImport();
         checkRailImport();
         checkInputs();
@@ -1201,5 +1595,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     HARNESS_CHECK([manager fileExistsAtPath:leased.path] && ![manager fileExistsAtPath:late.path]);
     NSLog(@"Fresh motion store, active lease and clear during encode passed");
     checkM7BenchmarkAndGallery();
+    UIImage *red = [image imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [UIColor.redColor setFill]; UIRectFill(CGRectMake(0, 0, 4, 4));
+    }];
+    checkPalette(red, replacement);
     return 0;
 } }

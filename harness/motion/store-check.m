@@ -10,7 +10,14 @@
 
 #define CHECK(value) do { if (!(value)) { fprintf(stderr, "FAIL %d: %s\n", __LINE__, #value); exit(1); } } while (0)
 static NSURL *root;
+static NSData *video;
 static dispatch_semaphore_t missingRootTrim;
+// Hold the constructor's timer until the fixture is ready, preserving its queue and work.
+static dispatch_block_t fireLaunchTrim;
+void fixtureLaunchAfter(dispatch_time_t when, dispatch_queue_t queue, dispatch_block_t work) {
+    CHECK(!fireLaunchTrim);
+    fireLaunchTrim = ^{ dispatch_async(queue, work); };
+}
 static dispatch_block_t duringTrim;
 static BOOL watch;
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
@@ -144,6 +151,7 @@ static void checkIdleLaunchTrim(NSURL *folder) {
     }, ^(BOOL ok) { CHECK(!ok); dispatch_async(dispatch_get_main_queue(), ^{ finished = YES; }); });
     waitFor(^BOOL { return started; });
     watch = YES;
+    fireLaunchTrim();
     waitFor(^BOOL { return access(clips.firstObject.fileSystemRepresentation, F_OK) == -1 && errno == ENOENT; });
     dispatch_sync(SGMotionStoreQueue(), ^{});
     watch = NO;
@@ -211,7 +219,8 @@ static NSMutableArray<StoreSession *> *sessions;
     self.task.countOfBytesReceived = data.length;
 }
 - (void)receive:(NSUInteger)bytes expected:(int64_t)expected {
-    [self receiveData:bytes ? fakeMP4Bytes(bytes) : [NSData data] expected:expected];
+    [self receiveData:bytes ? video : [NSData data] expected:expected];
+    self.task.countOfBytesReceived = bytes;
 }
 - (void)finish:(NSError *)error {
     // NSURLSession invokes delegates off-main; dispatch_sync to the store may run inline
@@ -618,6 +627,13 @@ static void checkCancellation(void) {
     waitFor(^BOOL { return delivered; });
     CHECK(sessions.count == count + 1);
 
+    count = sessions.count; delivered = NO;
+    SGMotionRequestFile(htmlURL, ^(NSURL *file) { CHECK(!file); delivered = YES; });
+    StoreSession *truncated = latestAfter(count);
+    [truncated receiveData:fakeMP4Bytes(64) expected:64];
+    [truncated finish:nil];
+    CHECK(delivered && sessions.count == count + 1);
+
     count = sessions.count;
     __block NSURL *validRecovered = nil;
     SGMotionRequestFile(htmlURL, ^(NSURL *file) { CHECK(file != nil); validRecovered = file; });
@@ -632,7 +648,8 @@ static void checkCancellation(void) {
 }
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        CHECK(argc == 2);
+        CHECK(argc == 2 || argc == 3);
+        CHECK(fireLaunchTrim);
         root = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
         exchange(@selector(URLsForDirectory:inDomains:), @selector(testURLsForDirectory:inDomains:));
         exchange(@selector(fileExistsAtPath:), @selector(testExists:));
@@ -640,9 +657,13 @@ int main(int argc, const char **argv) {
         exchange(@selector(contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:), @selector(testContents:includingPropertiesForKeys:options:error:));
         if (strcmp(argv[1], "missing-root") == 0) {
             missingRootTrim = dispatch_semaphore_create(0);
+            fireLaunchTrim();
             CHECK(!dispatch_semaphore_wait(missingRootTrim, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC)));
             return 0;
         }
+        CHECK(argc == 3);
+        video = [NSData dataWithContentsOfFile:@(argv[2])];
+        CHECK(video.length);
         watch = YES;
         NSURL *made = SGMotionMadeFile(@"a generated clip");
         CHECK(made.lastPathComponent.length == 44);
@@ -672,14 +693,19 @@ int main(int argc, const char **argv) {
         NSMutableString *name = [NSMutableString string];
         for (NSUInteger i = 0; i < sizeof(digest); i++) [name appendFormat:@"%02x", digest[i]];
         NSURL *cached = [made.URLByDeletingLastPathComponent URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"mp4"]];
-        CHECK([@"clip" writeToURL:cached atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        CHECK([fakeMP4Bytes(64) writeToURL:cached atomically:YES]);
+        __block BOOL evicted = NO;
+        SGMotionPeekFile(remote, ^(NSURL *file) { CHECK(!file); evicted = YES; });
+        waitFor(^BOOL { return evicted; });
+        CHECK(![NSFileManager.defaultManager fileExistsAtPath:cached.path]);
+        CHECK([video writeToURL:cached atomically:YES]);
         CHECK([NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: [NSDate dateWithTimeIntervalSince1970:1]}
             ofItemAtPath:cached.path error:nil]);
         watch = YES;
         __block NSUInteger replies = 0;
         void (^read)(NSURL *) = ^(NSURL *file) {
             CHECK(NSThread.isMainThread && [file isEqual:cached]);
-            CHECK([[NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] isEqual:@"clip"]);
+            CHECK([[NSData dataWithContentsOfURL:file] isEqual:video]);
             NSDate *modified = [NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil][NSFileModificationDate];
             CHECK([modified timeIntervalSince1970] > 1);
             replies++;
@@ -702,16 +728,21 @@ int main(int argc, const char **argv) {
         checkCancellation();
         watch = NO;
         clear();
-        HARNESS_CHECK([@"pinned" writeToURL:cached atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        HARNESS_CHECK([video writeToURL:cached atomically:YES]);
         @autoreleasepool {
             __block NSURL *lease;
             SGMotionPeekFile(remote, ^(NSURL *file) { lease = file; });
             waitFor(^BOOL { return lease != nil; });
+            __block UIImage *poster;
+            SGMotionPoster(lease, ^(UIImage *image) { poster = image; });
+            waitFor(^BOOL { return poster != nil; });
+            HARNESS_CHECK(SGMotionLoadedPoster(remote) == poster);
             __block BOOL invalidated = NO;
             SGMotionPeekFile(remote, ^(NSURL *file) { HARNESS_CHECK(!file); invalidated = YES; });
             clear();
             waitFor(^BOOL { return invalidated; });
-            HARNESS_CHECK([[NSString stringWithContentsOfURL:lease encoding:NSUTF8StringEncoding error:nil] isEqual:@"pinned"]);
+            HARNESS_CHECK(!SGMotionLoadedPoster(remote));
+            HARNESS_CHECK([[NSData dataWithContentsOfURL:lease] isEqual:video]);
             lease = nil;
         }
         dispatch_sync(SGMotionStoreQueue(), ^{});

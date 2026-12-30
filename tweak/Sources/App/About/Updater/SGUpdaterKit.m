@@ -150,14 +150,15 @@ static BOOL makeDirectory(NSURL *url) {
                                                   attributes:@{NSFilePosixPermissions:@0700} error:NULL];
 }
 
-NSString *SGUpdaterIPAVersion(NSURL *ipa) {
+NSString *SGUpdaterIPAVersion(NSURL *ipa, NSProgress *progress) {
+    if (progress.cancelled) return nil;
     NSURL *root = SGUpdaterWorkRoot();
     if (![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES
                                                 attributes:@{NSFilePosixPermissions:@0700} error:NULL]) return nil;
     NSURL *temp = child(root, NSUUID.UUID.UUIDString);
     if (!makeDirectory(temp)) return nil;
-    NSString *version = SGUpdaterExtractIPA(ipa, temp, YES, nil) ? spotify(temp, YES, NO)[@"CFBundleShortVersionString"] : nil;
-    return [NSFileManager.defaultManager removeItemAtURL:temp error:NULL] ? version : nil;
+    NSString *version = SGUpdaterExtractIPA(ipa, temp, YES, progress) ? spotify(temp, YES, NO)[@"CFBundleShortVersionString"] : nil;
+    return [NSFileManager.defaultManager removeItemAtURL:temp error:NULL] && !progress.cancelled ? version : nil;
 }
 
 static BOOL exists(NSURL *url) {
@@ -310,7 +311,8 @@ static BOOL registerRetrine(NSMutableDictionary *info, BOOL keepExtensions) {
     return YES;
 }
 
-NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BOOL keepExtensions, BOOL keepWidgets,
+NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *expectedSpotifyVersion,
+                      NSString *bundleID, BOOL keepExtensions, BOOL keepWidgets,
                       NSURL *work, NSProgress *progress) {
     [progress setUserInfoObject:nil forKey:SGUpdaterRejectedDigestsKey];
     progress.localizedAdditionalDescription = SGL(@"updater.stage.invalid", @"Invalid bundle ID or work directory.");
@@ -329,11 +331,10 @@ NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BO
                                                      SGL(@"updater.stage.clone", @"Cannot clone this Retrine installation.");
     if (!(local ? SGUpdaterExtractIPA(localIPA, app, NO, progress) : SGUpdaterClone(installed, app, progress))) return nil;
     NSMutableDictionary *info = spotify(app, local, YES);
-    if (!info || progress.cancelled) return nil;
+    if (!info || progress.cancelled || (local && ![expectedSpotifyVersion isEqual:info[@"CFBundleShortVersionString"]])) return nil;
     NSDictionary *original = [info copy];
     if (!registerRetrine(info, keepExtensions)) return nil;
     info[@"CFBundleIdentifier"] = bundleID;
-    if (![info isEqualToDictionary:original] && !saveInfo(info, app)) return nil;
     BOOL wireguard = exists(child(app, @"Frameworks/libsgwg.dylib"));
     if ((local && wireguard) || wireguard != (info[@"RetrineWireGuardTarget"] != nil)) return nil;
     NSDictionary *manifest = acquire(release, work, kit, progress);
@@ -344,6 +345,15 @@ NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BO
     progress.localizedAdditionalDescription = SGL(@"updater.stage.shaders", @"The installed shader resources are incompatible with this release.");
     if (progress.cancelled || !installResources(variant, app, installed, info, manifest, local)) return nil;
     progress.localizedAdditionalDescription = SGL(@"updater.stage.overlays", @"Could not apply release overlays or extensions.");
+    NSString *launch = @"RetrineLaunch.storyboardc";
+    if (manifest[@"files"][[launch stringByAppendingPathComponent:@"Info.plist"]]) {
+        if (!move(child(kit, launch), child(app, launch))) return nil;
+        info[@"UILaunchStoryboardName"] = launch.stringByDeletingPathExtension;
+    } else {
+        NSString *name = info[@"UILaunchStoryboardName"];
+        if (!matches(name, @"[^/]+") || !exists(child(app, [name stringByAppendingString:@".storyboardc/Info.plist"]))) return nil;
+    }
+    if (![info isEqualToDictionary:original] && !saveInfo(info, app)) return nil;
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:child(kit, @"icons").path error:NULL]) {
         if (!matches(name, @"[A-Za-z0-9_-]+@(?:2x(?:~ipad)?|3x)\\.png")) return nil;
         if (exists(child(app, name)) && !move(child(child(kit, @"icons"), name), child(app, name))) return nil;

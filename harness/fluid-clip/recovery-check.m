@@ -49,6 +49,7 @@ static BOOL motionOk = YES, stillOn = NO;
 static BOOL motionAllowed(void) { return motionOk; }
 static BOOL consumerOnScreen = YES, sg_coverClaimSuspended, sg_walking;
 static BOOL consumerVisible(void) { return consumerOnScreen; }
+static BOOL landscapeCoverOnly(void) { return NO; }
 static BOOL seen(SGRPlayerMotionView *view) { return YES; }
 static BOOL brieflyUnseen(void) { return NO; }
 static int clears, stillCalls, stillRebuilds;
@@ -56,7 +57,7 @@ static BOOL stillSucceeds;
 static NSString *sg_track, *sg_shown, *sg_shownUID, *sg_noClip, *sg_stillOf;
 static id sg_motionPoster;
 static NSURL *sg_motionFile;
-static void setClip(NSURL *file, id poster) {
+static void setClip(NSURL *file, id poster, BOOL canvas) {
     sg_motionFile = file;
     sg_motionPoster = poster;
 }
@@ -102,6 +103,10 @@ static BOOL showStill(void) {
     return YES;
 }
 
+static id sg_dismissed;
+static BOOL SGRPlayerIsVisible(void) { return consumerOnScreen; }
+static void prepareOpeningFrame(NSString *track) {}
+static void presentOpeningFrame(NSString *track) {}
 #include "player-motion-handover.inc"
 
 int main(void) {

@@ -16,9 +16,11 @@
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
+#import "Settings/SGSavedBadge.h"
 #import "SGRKit.h"
 #import "SGRAddChoice.h"
 #import "Redesigned/Theme/SGRTheme.h"
+#import "Shared/AppBackground/SGBackgroundContrast.h"
 
 static const CGFloat kRowSize = 16, kCardSize = 22, kPlayerSize = 24, kGlassSize = 18;
 static const CGFloat kStarScale = 0.92;
@@ -170,13 +172,13 @@ static void noteTouches(UIControl *button) {
     }] forControlEvents:UIControlEventTouchDown];
 }
 
-static BOOL savedInLightStyle(UIView *view) {
-    for (UIView *v = view; v; v = v.superview) {
+static BOOL savedInLightStyle(UIView *view, SGRThemePalette *palette) {
+    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
         if (v.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
             return v.overrideUserInterfaceStyle == UIUserInterfaceStyleLight;
         }
     }
-    return view.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight;
+    return palette && [palette respondsToSelector:@selector(style)] && palette.style == UIUserInterfaceStyleLight;
 }
 
 static SGRThemePalette *savedInPaletteFor(UIView *view) {
@@ -188,13 +190,48 @@ static SGRThemePalette *savedInPaletteFor(UIView *view) {
     return SGRThemeForView ? SGRThemeForView(view) : nil;
 }
 
+static UIColor *savedInAccentFor(UIView *view, SGRThemePalette *palette, BOOL light) {
+    const void *key = sel_registerName("sgr_savedInAccent");
+    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
+        UIColor *sheetAccent = objc_getAssociatedObject(v, key);
+        if (sheetAccent) return sheetAccent;
+    }
+    UIColor *raw = palette.accent ?: SGRAccent();
+    if (!raw) return raw;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![raw getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 0;
+        if (![raw getWhite:&w alpha:&a]) return raw;
+        r = g = b = w;
+    }
+    NSInteger rgb = (lround(MAX(0, MIN(1, r)) * 255) << 16) | (lround(MAX(0, MIN(1, g)) * 255) << 8) | lround(MAX(0, MIN(1, b)) * 255);
+    NSInteger bgRGB = light ? 0xE8EEF6 : 0x1F1F1F;
+    UIColor *backing = palette ? (palette.glass ?: palette.card) : nil;
+    if (backing) {
+        CGFloat br = 0, bg = 0, bb = 0, ba = 1;
+        if ([backing getRed:&br green:&bg blue:&bb alpha:&ba] || ([backing getWhite:&br alpha:&ba] && (bg = bb = br, YES))) {
+            bgRGB = (lround(MAX(0, MIN(1, br)) * 255) << 16) | (lround(MAX(0, MIN(1, bg)) * 255) << 8) | lround(MAX(0, MIN(1, bb)) * 255);
+        }
+    }
+    CGFloat surfaceLum = light ? SGLuminanceRGB(SGMixRGB(0, bgRGB, SGRThemeGlassOpacity))
+                               : MIN(0.10, MAX(SGLuminanceRGB(bgRGB), SGLuminanceRGB(0x1F1F1F)));
+    CGFloat targetLum = light ? MAX(0.0, (surfaceLum + 0.05) / 4.5 - 0.05)
+                              : MIN(1.0, (surfaceLum + 0.05) * 4.5 - 0.05);
+    NSInteger constrained = SGConstrainRGB(rgb, !light, targetLum);
+    if (constrained == rgb) return raw;
+    return [UIColor colorWithRed:((constrained >> 16) & 255) / 255.0
+                           green:((constrained >> 8) & 255) / 255.0
+                            blue:(constrained & 255) / 255.0
+                           alpha:a];
+}
+
 // The Saved in sheet always wears Apple Music selection indicators, even on Spotify's default Saved mark, while
 // honoring explicit Saved mark choices and pairing each with a matching unsaved glyph in the sheet's palette.
 static UIImageView *showSavedInMark(UIControl *button, UIView *host, BOOL saved, CGFloat plainSize, BOOL enabled) {
     SGRThemePalette *palette = savedInPaletteFor(button);
-    BOOL light = savedInLightStyle(button);
+    BOOL light = savedInLightStyle(button, palette);
     if (palette && palette.style != (light ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark)) palette = nil;
-    UIColor *accent = palette.accent ?: SGRAccent();
+    UIColor *accent = savedInAccentFor(button, palette, light);
     UIColor *secondary = palette.secondary ?: (light ? [UIColor colorWithWhite:0 alpha:CGColorGetAlpha(SGRSecondary().CGColor)] : SGRSecondary());
     UIColor *tertiary = palette.tertiary ?: (light ? [UIColor colorWithWhite:0 alpha:CGColorGetAlpha(SGRTertiary().CGColor)] : SGRTertiary());
     SGRSavedMark mark = SGRSavedMarkChosen();
@@ -394,7 +431,7 @@ void SGRPlainCheckOnGlass(UIButton *button, BOOL on) {
 %end
 
 @interface SPTEncoreIconView : UIView @end
-static void layoutCurationIcon(UIView *view);
+void SGRPlainCheckRefreshCurationIcon(UIView *view);
 static char kCheckboxObservation;
 
 @interface SGRCurationIconState : NSObject
@@ -421,7 +458,7 @@ static char kCheckboxObservation;
         return;
     }
     UIView *view = self.iconView;
-    if (view) layoutCurationIcon(view);
+    if (view) SGRPlainCheckRefreshCurationIcon(view);
 }
 - (void)dealloc { self.checkbox = nil; }
 @end
@@ -507,7 +544,7 @@ static id curationContents(UIView *view, id nativeContents, BOOL fromSetter) {
     return nil;
 }
 
-static void layoutCurationIcon(UIView *view) {
+void SGRPlainCheckRefreshCurationIcon(UIView *view) {
     CALayer *layer = view.layer;
     id contents = curationContents(view, layer.contents, NO);
     if (layer.contents != contents) {
@@ -521,15 +558,15 @@ static void layoutCurationIcon(UIView *view) {
 %hook SPTEncoreIconView
 - (void)layoutSubviews {
     %orig;
-    layoutCurationIcon(self);
+    SGRPlainCheckRefreshCurationIcon(self);
 }
 - (void)didMoveToWindow {
     %orig;
-    layoutCurationIcon(self);
+    SGRPlainCheckRefreshCurationIcon(self);
 }
 - (void)didMoveToSuperview {
     %orig;
-    layoutCurationIcon(self);
+    SGRPlainCheckRefreshCurationIcon(self);
 }
 %end
 
@@ -564,6 +601,16 @@ static void layoutCurationIcon(UIView *view) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    if (SGRSavedMarkChosen() != SGRSavedMarkSpotify) {
+        [NSNotificationCenter.defaultCenter addObserverForName:SGSavedBadgeRequested object:nil queue:nil usingBlock:^(NSNotification *note) {
+            UIImageView *badge = note.object;
+            SGRSavedMark mark = SGRSavedMarkChosen();
+            badge.image = [UIImage systemImageNamed:mark == SGRSavedMarkDot ? @"circle.fill" : SGRSaveSymbol(YES)];
+            CGFloat size = mark == SGRSavedMarkDot ? kDotSize : kRowSize;
+            UIImageSymbolWeight weight = mark == SGRSavedMarkPlainCheck ? UIImageSymbolWeightBold : UIImageSymbolWeightMedium;
+            badge.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:size weight:weight];
+        }];
+    }
     SGRPlayerAddStyle style = SGRPlayerAddStyleChosen();
     sPlainCheckHooksActive = SGRSavedMarkChosen() != SGRSavedMarkSpotify || style == SGRPlayerAddStyleStar || style == SGRPlayerAddStyleHeart;
     %init;

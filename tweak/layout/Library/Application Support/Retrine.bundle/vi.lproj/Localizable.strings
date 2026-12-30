@@ -309,6 +309,11 @@
 "folderphoto.remove" = "Xóa ảnh";
 "folderphoto.replace" = "Thay ảnh";
 "folderphoto.title" = "Ảnh thư mục";
+"framing.adjust" = "Điều chỉnh vị trí và cắt ảnh…";
+"framing.failed" = "Không thể lưu ảnh đã cắt.";
+"framing.fit" = "Vừa khung";
+"framing.hint" = "Kéo để di chuyển. Chụm hoặc mở hai ngón tay để thu phóng. Chạm hai lần để phóng to hoặc đặt lại.";
+"framing.zoom" = "Thu phóng";
 "home.welcome.afternoon" = "Chào buổi chiều";
 "home.welcome.back" = "Chào mừng trở lại";
 "home.welcome.evening" = "Chào buổi tối";
@@ -916,6 +921,8 @@
 "settings.album.hide.related_videos.title" = "Video âm nhạc liên quan";
 "settings.album.hide.you_might_like.title" = "Có thể bạn cũng thích";
 "settings.album.hide_track_artists.title" = "Nghệ sĩ lặp lại của bài hát";
+"settings.album.neutral_playing_track.subtitle" = "Làm nổi bật hàng của bài hát đang phát mà không dùng màu nhấn hay thanh phát";
+"settings.album.neutral_playing_track.title" = "Bài hát đang phát trung tính";
 "settings.album.notes.off" = "Tắt";
 "settings.album.notes.open" = "Đọc toàn bộ ghi chú album";
 "settings.album.notes.title" = "Ghi chú album";
@@ -950,10 +957,13 @@
 "settings.album.title" = "Album";
 "settings.album.track_numbers" = "Số thứ tự bài hát";
 "album.search" = "Tên bài hát hoặc nghệ sĩ";
+"album.search.downloaded" = "Đã tải xuống";
 "album.search.like" = "Thêm vào Bài hát đã thích";
 "album.search.menu_failed" = "Không thể mở tùy chọn bài hát. Hãy nhấn ⋯ bên cạnh bài hát trong album.";
 "album.search.order" = "Thứ tự bài hát";
+"album.search.saved" = "Đã lưu vào Thư viện";
 "settings.album.search" = "Kéo xuống để tìm bài hát";
+"settings.album.search_badges" = "Đánh dấu bài hát đã tải và đã lưu trong kết quả tìm kiếm";
 "settings.album.search_button" = "Hiện nút tìm kiếm";
 "settings.album.search_hint" = "Kéo xuống ở đầu album hoặc EP để tìm theo tên bài hát hoặc tên nghệ sĩ, kể cả nghệ sĩ góp giọng.";
 "settings.album.tracks.header" = "Bài hát";
@@ -1134,6 +1144,7 @@
 "settings.artist.disc.mixtape" = "Mixtape";
 "settings.artist.disc.mixtapes" = "Mixtape";
 "settings.artist.disc.partial" = "Chỉ tìm kiếm được trong một số bài hát và bản hợp tác.";
+"settings.artist.disc.reorder" = "Sắp xếp lại";
 "settings.artist.disc.reset" = "Đặt lại thông tin bản phát hành";
 "settings.artist.disc.reset_order" = "Đặt lại thứ tự bản phát hành của nghệ sĩ";
 "settings.artist.disc.select_releases" = "Chọn bản phát hành";
@@ -1246,6 +1257,8 @@
 "settings.artist.releases.compact" = "Thu gọn";
 "settings.artist.releases.details" = "Thông tin bản phát hành";
 "settings.artist.releases.both" = "Ngày và loại";
+"settings.artist.releases.scope" = "Chỉ áp dụng cho toàn bộ đĩa nhạc và mục Xuất hiện trong. Bản xem trước trên hồ sơ nghệ sĩ vẫn hiển thị ngày phát hành.";
+"settings.artist.releases.type_year" = "Loại • Năm";
 "settings.artist.releases.latest" = "Bản phát hành mới nhất";
 "settings.artist.share_in_header.title" = "Nút Chia sẻ ở phần đầu";
 "settings.artist.spotify_own.header" = "Mặc định của Spotify";
@@ -3085,6 +3098,7 @@
 "settings.mod.backup.import_confirm.alert.message" = "Cài đặt của bạn sẽ được thay bằng tệp xuất từ phiên bản %@. Những mục không có trong tệp sẽ về mặc định, ngoại trừ cấu hình âm thanh: các cấu hình trong tệp được thêm vào và ghi đè nếu trùng tên, còn cấu hình của bạn vẫn được giữ. Spotify sẽ khởi động lại.";
 "settings.mod.backup.import_confirm.alert.title" = "Nhập cài đặt?";
 "settings.mod.backup.invalid_file.alert.message" = "Hãy chọn tệp được tạo bởi tính năng Xuất cài đặt.";
+"settings.mod.backup.too_large" = "Bản sao lưu vượt quá giới hạn nhập 5 MiB.";
 "settings.mod.backup.invalid_file.alert.title" = "Không phải tệp cài đặt";
 "settings.mod.export_settings.title" = "Xuất cài đặt";
 "settings.mod.import_settings.title" = "Nhập cài đặt";
@@ -3262,7 +3276,7 @@
 "settings.nowplayingbar.two_lines_info.title" = "Hai dòng thông tin bài hát";
 "settings.nowplayingbar.video_miniplayer.title" = "Video trong trình phát thu nhỏ";
 
-"settings.onboarding.ads.note" = "Ba công tắc của mục Premium, quảng cáo & quyền riêng tư, áp dụng khi khởi động lại; tắt để giữ nguyên từng mục. Giả lập Premium chưa được kiểm thử kỹ và có thể khiến bạn bị đăng xuất bắt buộc; tài khoản Premium không được hưởng lợi gì từ tính năng này. Ngoại tuyến, chất lượng âm thanh và phiên phát vẫn do máy chủ quyết định.";
+"settings.onboarding.ads.note" = "Nếu bạn thay đổi tùy chọn này, cả ba công tắc trong mục Premium, quảng cáo & quyền riêng tư sẽ cùng bật hoặc tắt sau khi khởi động lại. Giả lập Premium chưa được kiểm thử kỹ và có thể khiến bạn bị đăng xuất bắt buộc; tài khoản Premium không được hưởng lợi gì từ tính năng này. Ngoại tuyến, chất lượng âm thanh và phiên phát vẫn do máy chủ quyết định.";
 "settings.onboarding.ads.title" = "Không quảng cáo";
 "settings.onboarding.look.heading" = "Chọn giao diện của bạn.";
 "settings.onboarding.look.native" = "Gốc";
@@ -4827,7 +4841,6 @@
 "settings.tabbar.range" = "Chiều cao phía trên thanh";
 "settings.tabbar.reset_backdrop" = "Đặt lại độ mờ và lớp chuyển màu";
 "settings.tabbar.haptics" = "Rung khi chuyển thẻ";
-"settings.tabbar.keyboard" = "Mở bàn phím khi chuyển sang Tìm kiếm";
 "settings.tabbar.fallback" = "Không có tab nào hiển thị. Thanh sẽ hiện các tab mặc định khả dụng cho đến khi bạn hiện một tab.";
 "settings.tabbar.intro" = "Kéo để sắp xếp lại, chạm để hiện hoặc ẩn.";
 "settings.tabbar.item.hidden.a11y" = "Đã ẩn";
@@ -5596,14 +5609,14 @@
 "sponsorblock.vote_unknown_note" = "Không rõ phiếu đã đến nơi hay chưa.";
 
 "settings.mod.update.show_betas" = "Hiển thị bản beta";
-"update.ota.consent" = "Cài đặt cục bộ cần chứng chỉ gốc đáng tin cậy. Lưu hồ sơ sẽ tạo chứng chỉ trên thiết bị này cho HTTPS cục bộ. Tin cậy hoàn toàn ảnh hưởng đến toàn bộ thiết bị. Chỉ tiếp tục nếu bạn hiểu thay đổi này. Để bỏ qua thiết lập, hãy chia sẻ IPA đã ký.";
-"update.ota.guide" = "Lưu vào Tệp rồi mở hồ sơ tại đó. Trong Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị, chỉ cài đặt “%@”. Trong Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng chỉ, bật tin cậy hoàn toàn cho tên đó. Quay lại đây và kiểm tra độ tin cậy. Xóa hồ sơ khi không còn cần nữa.";
-"update.ota.install" = "Kiểm tra tin cậy và yêu cầu cài đặt";
+"update.ota.certificate" = "Không thể tải xuống hoặc xác minh chứng chỉ cài đặt. Hãy kiểm tra kết nối internet và thử lại hoặc chia sẻ IPA đã ký.";
+"update.ota.checking" = "Đang kiểm tra kết nối để cài đặt cục bộ…";
+"update.ota.install" = "Cài đặt trên thiết bị này";
 "update.ota.ready" = "IPA của bạn đã được ký. Yêu cầu cài đặt qua máy chủ HTTPS tạm thời trên thiết bị này hoặc chia sẻ tệp.";
 "update.ota.requested" = "Đã gửi yêu cầu, chưa được xác nhận. Giữ màn hình này mở trong khi truyền. Kiểm tra Màn hình chính để xem cài đặt. Xong sẽ dừng chia sẻ cục bộ.";
-"update.ota.setup" = "Lưu hồ sơ tin cậy";
 "update.ota.share" = "Chia sẻ IPA đã ký";
 "update.ota.unavailable" = "Cài đặt cục bộ không khả dụng hoặc yêu cầu đã hết hạn. Kiểm tra Màn hình chính trước khi thử lại hoặc chia sẻ IPA đã ký.";
+"update.ota.unreachable" = "Không thể kết nối an toàn với local.retrine.app trên thiết bị này. Hãy thử mạng khác hoặc kiểm tra bộ lọc DNS. Bạn cũng có thể chia sẻ IPA đã ký.";
 "updater.add" = "Thêm chứng chỉ";
 "updater.adhoc" = "Ad Hoc";
 "updater.beta" = "Beta";

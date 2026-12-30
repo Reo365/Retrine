@@ -1,4 +1,5 @@
 #import "../shared/redesigned-page-stubs.m"
+#import "../shared/no-album-framing.h"
 
 #import "motion-player-double.h"
 @interface _TtC19LegacyUI_ECMCoreKit12HeaderLayout : UIView @end
@@ -14,7 +15,10 @@ void SGRBindAlbumLogo(SGRHeaderInfo *info, NSString *uri, NSString *title, NSStr
 SGRLogoEffect SGRAlbumLogoEffect(void) { return SGRLogoEffectOff; }
 void SGRLogoEffectApply(SGRHeaderInfo *info, SGRLogoEffect effect) {}
 UIImage *SGRDesignCover(UIImageView *view, NSString *uri, UIImage *source) { return source; }
-void SGRDesignMotion(CALayer *motion, NSString *uri) {}
+void SGRDesignMotion(CALayer *motion, CALayer *host, NSString *uri) {
+    if (host && motion.superlayer != host) [host addSublayer:motion];
+    else if (!host) [motion removeFromSuperlayer];
+}
 NSString *fixtureEditionURI;
 void (^fixtureEditionResult)(NSURL *);
 NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {

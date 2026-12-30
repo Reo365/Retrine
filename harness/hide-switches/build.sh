@@ -9,7 +9,7 @@ THEOS=${THEOS:-$HOME/theos}
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 OUT="$HERE/build"
 rm -rf "$OUT"; mkdir -p "$OUT/home"
-for f in Home/HomeDeclutter Player/PlayerDeclutter Album/Album Artist/Artist; do
+for f in Declutter/CellSizing Home/HomeDeclutter Player/PlayerDeclutter Album/Album Artist/Artist; do
     "$THEOS/bin/logos.pl" -c generator=internal "$SRC/Native/$f.x" > "$OUT/$(basename "$f").m"
 done
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" \
@@ -17,6 +17,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" \
     -fobjc-arc -g -Wall -Wno-deprecated-declarations \
     -I"$SRC" -I"$SRC/Native/Home" -I"$SRC/Native/Player" -I"$SRC/Native/Album" -I"$SRC/Native/Artist" \
     "$HERE/check.m" "$OUT"/*.m \
+    "$SRC/Shared/ImageFraming/SGImageFraming.m" \
     "$SRC/Native/Declutter/Declutter.m" "$SRC/Native/Appearance/NativePreferences.m" \
     "$SRC/Core/SGPrefs.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGBackdrop.m" "$SRC/Core/SGImageContext.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \

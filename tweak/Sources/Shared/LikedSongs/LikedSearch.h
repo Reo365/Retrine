@@ -14,6 +14,8 @@ typedef BOOL (^SGAlbumTrackPlayback)(NSArray<NSString *> *uris, NSUInteger index
 @interface SGTrackSearchResults : UIView
 @property (nonatomic, copy) dispatch_block_t cancelRequest;
 @property (nonatomic, copy) NSArray<UIAction *> *(^albumMenu)(NSString *uri);
+@property (nonatomic, copy) UIView *(^albumBadges)(NSString *uri, UITableViewCell *cell, UIButton *more);
+@property (nonatomic, weak) NSObject *albumMenuRequest;
 @property (nonatomic, weak) SGLikedSelection *selection;
 @property (nonatomic, readonly) UITableView *results;
 @property (nonatomic, readonly) NSArray<NSString *> *matches;

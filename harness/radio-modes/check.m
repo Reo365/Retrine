@@ -2,7 +2,7 @@
 #import <objc/runtime.h>
 #import "Shared/AdBlock/RadioModes.h"
 
-BOOL SGHidden(NSString *key) { return getenv("SG_RADIO_TEST_OFF") == NULL; }
+BOOL SGEnabled(NSString *key) { return getenv("SG_RADIO_TEST_OFF") == NULL; }
 @interface SPTPlayerRestrictions : NSObject <NSCopying>
 @property NSSet *disallowTogglingShuffleReasons, *disallowTogglingRepeatContextReasons, *disallowTogglingRepeatTrackReasons;
 - (NSDictionary *)serializedDictionary;
@@ -157,7 +157,7 @@ static void setReasons(SPTPlayerRestrictions *r, NSSet *v) {
     r.disallowTogglingRepeatTrackReasons = v;
 }
 int main(void) { @autoreleasepool {
-    BOOL active = SGHidden(nil);
+    BOOL active = SGEnabled(nil);
     CHECK(!SGRadioModeReasonsOnly(nil));
     CHECK(!SGRadioModeReasonsOnly((id)@[@"radio"]));
     CHECK(!SGRadioModeReasonsOnly([NSSet set]));

@@ -145,7 +145,7 @@ static const double kCrossfadeMost = 12;
 // Spotify playing with its music output silent this long: it plays on another device.
 static const NSTimeInterval kNoOutputFor = 3;
 
-static _Atomic(SGSingEngine *) sg_engine;   // made the first time the mic is on, never freed
+static _Atomic(SGSingEngine *) sg_engine;   // stable handle; the worker can retire its PCM independently
 static atomic_bool sg_formatTaken;          // Spotify's output is in a format Sing takes
 static atomic_bool sg_staged;               // the stage has run: Spotify's sound comes through the chain
 static atomic_bool sg_formatRefused;        // the stage was handed buffers it does not take
@@ -262,8 +262,9 @@ static OSStatus stage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, v
 
 #pragma mark - Spotify's audio thread
 
-static BOOL engineHasBufferedFrames(SGSingEngine *engine) {
+static BOOL needsDrain(SGSingEngine *engine) {
     if (!engine) return NO;
+    if (sg_drainPending) return YES;
     SGSingEngineStats stats = SGSingEngineReadStats(engine);
     return stats.written > stats.played;
 }
@@ -464,7 +465,7 @@ static void loaderChanged(void) {
     SGSingEngine *engine = atomic_load(&sg_engine);
     // Instruments in: the songs kept with it, before a window is separated with it.
     if (sg_apart) updateSongs();
-    if (engine) SGSingEngineSetSeparator(engine, stageWithoutModel() ? nil : separatorNow());
+    if (engine) SGSingEngineSetSeparator(engine, SGSingEngineOn(engine) && !stageWithoutModel() ? separatorNow() : nil);
     updateBand();
     switch (SGSingLoaderFastState()) {
         case SGSingFastReady:
@@ -991,15 +992,23 @@ static BOOL needsInstruments(void) {
         instrumentNow(SGKeySingOther) != 1 || (SGSingOn() && (sg_stemMutedMask != 0 || sg_soloStem >= 0));
 }
 
+static BOOL linesShown(void) {
+    return SGSingOn() && CFAbsoluteTimeGetCurrent() - sg_linesReadAt <= kLinesGoneAfter;
+}
+
 static BOOL onlyTheVocals(void) {
-    return !needsInstruments() && (!SGSingOn() || CFAbsoluteTimeGetCurrent() - sg_linesReadAt > kLinesGoneAfter);
+    return !needsInstruments() && !linesShown();
+}
+
+static BOOL apartWithoutLines(void) {
+    return sg_instrumentsShown || needsInstruments() || (stageSource() == SGStageStems && SGStageHead());
 }
 
 // Whether Combined runs Instruments too: a level or a place that only the drums and the bass apart can give, a page with
 // their controls on screen, or a stage that a turned head can start with Spotify in the background, where nothing loads.
 // Otherwise its voice model alone gives the very same sound, as the instruments add up to the song again.
 static BOOL apartNeeded(void) {
-    return SGSingModelURLs().count > 1 && (sg_instrumentsShown || !onlyTheVocals() || (stageSource() == SGStageStems && SGStageHead()));
+    return SGSingModelURLs().count > 1 && (linesShown() || apartWithoutLines());
 }
 
 static BOOL canRest(void) {
@@ -1008,7 +1017,7 @@ static BOOL canRest(void) {
 }
 
 static BOOL restful(void) {
-    return canRest() && (!SGSingOn() || CFAbsoluteTimeGetCurrent() - sg_linesReadAt > kLinesGoneAfter);
+    return canRest() && !linesShown();
 }
 
 #pragma mark - the parts the lyrics name
@@ -1113,6 +1122,17 @@ void SGSingPartChanged(void) {
 
 static BOOL modelNeeded(void);
 
+// Match the loader's quick off/on grace without keeping the stage or its timer alive.
+static void reconcileBuffers(BOOL on) {
+    static NSUInteger epoch;
+    NSUInteger ticket = ++epoch;
+    if (on) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SGSingLoaderKeepSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SGSingEngine *engine = atomic_load(&sg_engine);
+        if (engine && ticket == epoch) SGSingEngineReleaseIdleBuffers(engine);
+    });
+}
+
 static void apply(void) {
     BOOL standalone = stageWithoutModel();
     BOOL on = standalone ? stageSource() == SGStageBands : SGSingRuns() && !SGSingMissing();
@@ -1126,7 +1146,8 @@ static void apply(void) {
     if (SGSingDevicePolicy() == SGSingForegroundGPU && (!gpuStems() || stageSource() != SGStageStems) &&
         SGSingLoaderFastState() != SGSingFastNone) SGSingLoaderDropFast(@"foreground stems ended");
     SGSingEngine *engine = atomic_load(&sg_engine);
-    if (on && !engine) {
+    BOOL creating = on && !engine;
+    if (creating) {
         engine = SGSingEngineCreate();
         if (!engine) return;
         os_unfair_lock_lock(&sg_formatLock);
@@ -1154,8 +1175,8 @@ static void apply(void) {
     updateSongs();
     static BOOL released;
     BOOL unneeded = on && !modelNeeded();
-    if (!on) SGSingLoaderRelease();
-    else if (held) SGSingLoaderPurge(@"the iPhone is too hot (thermal state serious or above)");
+    if (held) SGSingLoaderPurgeForHeat(^{ prepareAhead(); });
+    else if (!on) SGSingLoaderRelease();
     else if (!sg_stopKind && !sg_refused) {
         if (rest) { if (toRest) SGSingLoaderRelease(); }
         else if (unneeded) {
@@ -1167,15 +1188,18 @@ static void apply(void) {
     // Instruments may have been kept.
     if (sg_apart) updateSongs();
     if (!engine) return;
-    SGSingEngineSetSeparator(engine, standalone ? nil : separatorNow());
+    BOOL wasOn = SGSingEngineOn(engine);
+    if (sg_stopKind || sg_refused) on = NO;
+    SGSingEngineSetSeparator(engine, on && !standalone ? separatorNow() : nil);
     holdBudget(engine);
     SGSingEngineSetPaused(engine, standalone || held || rest || sg_interrupted);
     SGSingEngineSetPlaybackPaused(engine, SGPlayerState().isPaused);
     os_unfair_lock_lock(&sg_commandAdmission);
-    if (sg_stopKind || sg_refused) on = NO;
     SGSingEngineSetOn(engine, on);
+    on = SGSingEngineOn(engine);
     BOOL cancelled = !on && SGSingCommandFinish(SGSingCommandRead());
     os_unfair_lock_unlock(&sg_commandAdmission);
+    if (creating || wasOn != on) reconcileBuffers(on);
     if (cancelled) updateCap();
     double lead = SGSingEngineLead(engine);
     if ((!on || held || rest || sg_interrupted) && lead > 0.05) SGLog(@"sing: keeps the %.2f s held ahead, played as it is, until Spotify pauses, seeks or skips", lead);
@@ -1206,6 +1230,7 @@ void SGStageShown(BOOL shown) {
 void SGSingInstrumentsShown(BOOL shown) {
     sg_instrumentsShown += shown ? 1 : -1;
     updateRest();
+    reconcileWatch();
 }
 
 BOOL SGSingOn(void) {
@@ -2351,10 +2376,7 @@ static void tick(void) {
 
 static BOOL stageNeeded(void) {
     SGSingEngine *engine = atomic_load(&sg_engine);
-    if (!engine) return NO;
-    if (SGSingEngineOn(engine) || SGSingHeldLead() > 0 || sg_watch != nil) return YES;
-    if (sg_drainPending) return YES;
-    return engineHasBufferedFrames(engine);
+    return engine && (SGSingEngineOn(engine) || sg_watch || needsDrain(engine));
 }
 
 static void syncStage(void) {
@@ -2370,17 +2392,16 @@ static void syncStage(void) {
 static BOOL watchNeeded(void) {
     SPTPlayerState *player = SGPlayerState();
     BOOL playing = player.isPlaying && !player.isPaused;
-    BOOL playback = playing || player.isLoading;
+    BOOL playback = !player.isPaused && (playing || player.isLoading);
     SGSingEngine *engine = atomic_load(&sg_engine);
-    BOOL draining = engine && (sg_drainPending || engineHasBufferedFrames(engine));
     return (engine && SGSingCommandRead().at)
         || (sg_interrupted && playing && !player.isLoading && engine)
-        || (playing && draining)
+        || (playing && needsDrain(engine))
         || SGSingLoaderPreparingSeconds() >= 0
         || (SGSingRuns() && (stageSource() == SGStageBands || !SGSingMissing()) &&
-            (playback || sg_elsewhere || SGSingLoaderCurrentState() == SGSingLoaderLoading
-             || SGSingLoaderFastState() == SGSingFastLoading || SGSingLoaderPartsSeconds() >= 0 || partsLate()
-             || (!sg_resting && canRest()) || (sg_apart && !needsInstruments())));
+            (playback || sg_elsewhere || (sg_active && (SGSingLoaderCurrentState() == SGSingLoaderLoading
+             || SGSingLoaderFastState() == SGSingFastLoading || SGSingLoaderPartsSeconds() >= 0))
+             || (!sg_resting && canRest()) || (sg_apart && !apartWithoutLines())));
 }
 
 static void reconcileWatch(void) {
@@ -2642,10 +2663,13 @@ static void readHeat(void) {
             }
             SGSingLoaderPurge(@"iOS warned that memory is low");
             // Over a stop for falling behind, which would load the model again with the next track whatever the memory.
-            if (!SGSingRuns() || (sg_stopKind && sg_stopKind != SGSingStopBehind)) return;
-            sg_stopKind = SGSingStopMemory;
-            apply();
-            announce();
+            if (SGSingRuns() && (!sg_stopKind || sg_stopKind == SGSingStopBehind)) {
+                sg_stopKind = SGSingStopMemory;
+                apply();
+                announce();
+            }
+            SGSingEngine *engine = atomic_load(&sg_engine);
+            if (engine) SGSingEngineReleaseIdleBuffers(engine);
         };
         [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             if (NSThread.isMainThread) memoryWarning();

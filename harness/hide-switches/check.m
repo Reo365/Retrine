@@ -9,6 +9,8 @@
 #import "Native/Album/Album.h"
 #import "Native/Artist/Artist.h"
 #import "Shared/ArtistProfile/SGArtistProfileClip.h"
+#import "../shared/native-album-fixture.h"
+#import "../shared/no-album-page.h"
 
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); exit(1); } } while (0)
 
@@ -20,7 +22,7 @@ BOOL SGAlbumDownloadMoves(UIView *more, UIView *download) { return NO; }
 BOOL SGArtistFollowing(UIView *page, NSString *identity, BOOL *following, dispatch_block_t changed) { return NO; }
 NSString *SGArtistIdentity(UIView *view) { return nil; }
 NSString *SGArtistFollowSymbol(BOOL heart, BOOL following) { return @"heart"; }
-void SGArtistProfileBind(UIView *header, UIView *area, UIView *host, UIView *exclude, dispatch_block_t refresh) {}
+void SGArtistProfileBind(UIView *header, UIView *area, UIView *host, UIView *exclude, UIImageView *photo, dispatch_block_t refresh) {}
 NSInteger SGAccentRGB(void) { return 0x1ED760; }
 UIColor *SGColorRGB(NSInteger rgb) { return UIColor.greenColor; }
 @implementation SGArtistProfile
@@ -82,6 +84,10 @@ static void drainMain(void) {
 }
 
 static void turns(UICollectionViewCell *cell, NSString *key, NSString *another) {
+    // CFPreferences keeps this program's settings across runs, including a run that failed halfway.
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:another];
+    SGPrefsChanged();
     CHECK(height(cell) == 80 && height(cell) == 80);
     SGSetEnabled(key, YES);
     CHECK(height(cell) == 0 && height(cell) == 0);
@@ -107,6 +113,10 @@ int main(void) {
     @autoreleasepool {
         turns(cellOf(@"Home_EvoPageImplHarness", @"Discovery_PromoElementHarness"), SGHideHomePromo, SGHideHomeDJ);
         turns(cellOf(@"NowPlaying_ScrollAPIHarness", @"CreatorBiographyHarness"), SGHideAboutArtist, SGHideMerch);
+        turns(cellOf(@"NowPlaying_ScrollAPIHarness", @"_TtGC13Element_UIKit11ElementViewV15OnTour_ModelKit15OnTourCardModelP_P__"), SGHideLiveEvents, SGHideMerch);
+        UICollectionViewCell *onTourIdentifierCell = cellOf(@"NowPlaying_ScrollAPIHarness", @"EncoreCardHarness");
+        onTourIdentifierCell.contentView.subviews.firstObject.subviews.firstObject.accessibilityIdentifier = @"Components.UI.OnTourEventCard";
+        turns(onTourIdentifierCell, SGHideLiveEvents, SGHideMerch);
         turns(rowOf(@"CreativeWorkPlatform.CreativeWorkTemplateView", @"Merch"), SGHideAlbumMerch, SGHideAlbumConcerts);
         turns(rowOf(@"creator-page", @"Popular"), SGHideArtistPopular, SGHideArtistLikedSongs);
 

@@ -91,6 +91,10 @@ static inline NSString *SGRAlbumUnfilteredLabelText(UILabel *label) {
 // moved up beside the title; on until switched off (AlbumSettings.m).
 #define SGRKeyAlbumHideTrackArtists @"spotifyglass.redesign.album.hide.trackArtists"
 #define SGRKeyAlbumTrackNumbers @"spotifyglass.redesign.album.trackNumbers"
+// The playing track marked by a faint band in the page's neutral color instead of the accent and the playing bars, on
+// album pages alone; off until switched on. AlbumSettings.m posts the notification, and the pages open follow it.
+#define SGRKeyAlbumNeutralPlayingTrack @"spotifyglass.redesign.album.neutralPlayingTrack"
+#define SGRAlbumNeutralPlayingTrackDidChangeNotification @"SGRAlbumNeutralPlayingTrackDidChange"
 // The album's artist as the header of the page `view` is on shows it, for the rows to compare theirs with. A
 // change lays the page's track rows out again; the same artist again is a no-op.
 void SGRAlbumSetArtist(UIView *view, NSString *artist);
@@ -100,8 +104,8 @@ NSString *SGRAlbumCoverURI(UIView *hero);
 // from Photos…, and Remove my choice while there is one); nil when that is no album URI. Its items, and the sheet and
 // picker they open, keep the three values given. SGRAlbumCoverShowMenu shows it from `point` in `host`; NO when
 // there is none to show.
-UIMenu *SGRAlbumCoverMenu(NSString *albumURI, NSString *artist, NSString *album);
-BOOL SGRAlbumCoverShowMenu(UIView *host, CGPoint point, NSString *albumURI, NSString *artist, NSString *album);
+UIMenu *SGRAlbumCoverMenu(NSString *albumURI, NSString *artist, NSString *album, UIImage *cover);
+BOOL SGRAlbumCoverShowMenu(UIView *host, CGPoint point, NSString *albumURI, NSString *artist, NSString *album, UIImage *cover);
 void SGRAlbumMotionHeader(UIView *page, UIView *hero, NSString *albumKey, NSString *releaseID);
 void SGRAlbumResetMotionEvidence(UIView *page);
 BOOL SGRAlbumMotionRowsAllowed(UIView *page);

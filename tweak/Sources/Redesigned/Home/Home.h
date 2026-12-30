@@ -22,6 +22,7 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI).
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import "Core/SGPrefs.h"
 #import "Redesigned/Kit/SGRLayout.h"
 #import "Redesigned/Home/HomeRules.h"
 
@@ -92,9 +93,14 @@ static inline NSInteger SGRHomeStoredTopPicksStyle(void) {
 
 #define SGRHomeCustomShortcutsChanged @"SGRHomeCustomShortcutsChanged"
 
-static inline BOOL SGRHomeHasCustomSectionOrder(void) {
+static inline BOOL SGRHomeStoredCustomSectionOrder(void) {
     NSArray *order = [NSUserDefaults.standardUserDefaults arrayForKey:SGRKeyHomeSectionOrder];
     return [order isKindOfClass:NSArray.class] && order.count > 0;
+}
+
+static inline BOOL SGRHomeHasCustomSectionOrder(void) {
+    static SGPrefsAnswer kept;
+    return SGPrefsAnswered(&kept, SGRHomeStoredCustomSectionOrder);
 }
 
 static inline NSInteger SGRHomeClampShortcutRowsInline(NSInteger rows) {
@@ -121,12 +127,13 @@ void SGRHomeSelectShelf(NSString *identity);
 void SGRHomeSetShelfShown(NSString *identity, BOOL shown); // nil restores all
 UICollectionView *SGRHomeShelfList(UIView *shelf);
 id SGRHomeFeedReceipt(UICollectionView *list);
+id SGRHomeFeedContentIdentity(UICollectionView *list);
 NSArray *SGRHomeFeedModel(UICollectionView *list);
 BOOL SGRHomeTopPicksActive(void);
 BOOL SGRHomeCanEditShelves(UICollectionView *list);
 void SGRHomePinShelf(UICollectionView *list, NSString *identity);
 UIMenu *SGRHomeOptionsMenu(UICollectionView *list);
-CGFloat SGRHomeTopPicksHeight(UICollectionViewLayout *layout, id receipt, NSInteger section);
+CGFloat SGRHomeTopPicksHeight(UICollectionViewLayout *layout, id contentIdentity, NSInteger section);
 NSString *SGRHomeShelfHideKey(NSString *identity);
 BOOL SGRHomeShelfHidden(NSString *identity);
 NSString *SGRHomeTopPicksFrom(void);               // the identity stored under SGRKeyHomeTopPicksFrom, nil for the first shelf

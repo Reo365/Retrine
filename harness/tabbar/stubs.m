@@ -17,7 +17,8 @@
 
 SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 
-UIColor *SGRAccentColor(void) { return nil; }
+UIColor *sgHarnessAccent;
+UIColor *SGRAccentColor(void) { return sgHarnessAccent; }
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artwork";
 UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return nil; }
 BOOL SGAlbumCoverShowsSelection(UIImageView *host, NSString *owner, NSString *album) { return NO; }
@@ -85,7 +86,9 @@ void SGTapHeld(NSString *place) {
     sgHarnessHeldPlace = [place copy];
     SGTapPerform(place, SGTapHold);
 }
+NSString *sgHarnessSideSwipePlace;
 void SGTapSwiped(NSString *place, SGTapKind kind) {
+    if (kind == SGTapSwipeSide) sgHarnessSideSwipePlace = [place copy];
     SGTapPerform(place, kind);
 }
 void SGTapSpeak(UIView *view, NSString *place) {}
@@ -114,7 +117,12 @@ void SGRRadioDiscover(NSString *country, void (^receive)(NSArray<SGRStation *> *
     if (sgHarnessDiscoveredStation) stations = [stations arrayByAddingObject:sgHarnessDiscoveredStation];
     dispatch_async(dispatch_get_main_queue(), ^{ receive(stations); });
 }
-void SGRRadioDownload(NSURL *url, void (^receive)(NSData *)) { HARNESS_FAIL(@"unexpected radio network access"); }
+void (^sgHarnessRadioLogo)(NSData *);
+void SGRRadioDownload(NSURL *url, void (^receive)(NSData *)) {
+    if (![url.absoluteString isEqual:@"https://radio.example.org/logo.png"] || sgHarnessRadioLogo)
+        HARNESS_FAIL(@"unexpected radio network access");
+    sgHarnessRadioLogo = [receive copy];
+}
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"SGRPlayerVisibilityDidChange";
 static BOOL sgHarnessCovered;
 void SGHarnessSetCovered(BOOL covered) {
@@ -124,9 +132,19 @@ void SGHarnessSetCovered(BOOL covered) {
 }
 CGRect SGRSettledPlayerRect(UIWindow *window) { return sgHarnessCovered ? window.bounds : CGRectNull; }
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
-@class SGRLook;
-SGRLook *SGRLookNow(void) { return nil; }
-void SGRLookDressTabBar(UITabBar *bar, UIView *platter, UITabBarItem *chosen) {}
+@interface SGRLook : NSObject
+@property (nonatomic) BOOL square;
+@property (nonatomic) UIColor *barInk, *barDim;
+@end
+@implementation SGRLook
+@end
+static SGRLook *sgHarnessLook;
+void SGHarnessSetSquareLook(BOOL square) {
+    sgHarnessLook = square ? [SGRLook new] : nil;
+    sgHarnessLook.square = square;
+}
+SGRLook *SGRLookNow(void) { return sgHarnessLook; }
+void SGRLookDressTabBar(UITabBar *bar, UIView *platter, NSArray<UIView *> *buttons) {}
 void SGRLookDressCard(UIView *glass, UIView *bar, CGFloat radius) {}
 UIFont *SGRLookFont(UIFont *font) { return font; }
 static char visibilityKey;
@@ -178,6 +196,7 @@ void SGRBarMotionStop(void) {}
 BOOL SGRPageFullCover(NSString *key) { return NO; }
 id SGPublishedPlayer(void) { return nil; }
 id SGPlayerInstance(void) { return nil; }
+void SGMusicSetStreamActive(BOOL (^active)(void)) {}
 @implementation SGRRadioStream
 - (void)start:(NSURL *)url station:(SGRStation *)station {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -194,6 +213,7 @@ NSString *SGURIString(id uri) { return [uri description]; }
 @end
 @implementation SGStoredField
 + (NSString *)stringField:(NSString *)name on:(id)value { return nil; }
++ (id)barItemAt:(NSIndexPath *)path source:(id)source { return nil; }
 @end
 // The player the card's next button skips on (NowPlayingBar.x): none here, so a tap on it does nothing.
 id SGPlayer(void) { return nil; }
@@ -235,12 +255,6 @@ void SGPlayFeedback(SGFeedback feedback) {
 void SGPrepareFeedback(SGFeedback feedback) {}
 SGShownTrack *SGShownTrackUpcoming(SPTPlayerTrack *track) { return nil; }
 void SGShownTrackArtwork(SGShownTrack *track, void (^done)(UIImage *)) { done(nil); }
-// TabBarUIKit.x, Apple's tab bar as an option: off here.
+BOOL sgHarnessAppleBar;
 BOOL SGRSystemTabBarAvailable(void) { return NO; }
-CGRect SGRUIKitAccessoryFrame(UIView *host) { return CGRectNull; }
-CGRect SGRUIKitMinimizedRow(UIView *host) { return CGRectNull; }
-BOOL SGRUIKitTabBarMinimized(void) { return NO; }
-BOOL SGRUIKitTabBarOn(void) { return NO; }
-void SGRUIKitTabBarLaidOut(void) {}
-void SGRUIKitTabBarLoaded(UITabBarController *container) {}
-void SGRUIKitTabBarMinimizeChanged(void) {}
+BOOL SGRUIKitTabBarOn(void) { return sgHarnessAppleBar; }

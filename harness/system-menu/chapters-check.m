@@ -65,6 +65,8 @@ SGPaneKind SGGlassPaneKind(void) { return SGPaneSystem; }
 static BOOL starAdd = YES;
 BOOL SGRStarAddOn(void) { return starAdd; }
 BOOL SGRPlayerPageOpen(void) { return NO; }
+NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"harness.visibility";
+BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
 BOOL SGRPlayerOverlayFaded(UIView *view) { return NO; }
 BOOL SGRPlayerTwoColumns(void) { return NO; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
@@ -300,6 +302,7 @@ NSArray<UIMenuElement *> *SGRAlbumCoverMenuItems(UIViewController *sheet) { retu
 - (NSArray *)modRows:(NSArray *)controls;
 - (NSArray *)unavailable;
 - (void)rowsChanged;
+- (void)hide;
 - (NSArray *)rowElements;
 - (NSArray *)arrangeRows:(NSArray *)rows slots:(NSMutableDictionary *)slots;
 - (UIMenu *)visibleMenu:(UIMenu *)visible withRows:(NSArray *)rows;
@@ -532,7 +535,9 @@ static void checkSpotifyOptions(void) {
     [prefs setObject:@{@"main": @[@"spotify.id:39", @"spotify.id:39", @42, @"spotify.id:0", @"spotify.id:7",
                                   @"spotify.id:Components.UI.ContextMenuRow", @"spotify.title: ", @"spotify.id:", @"other"],
                        @"more": @[@"spotify.id:39", @"spotify.title:Code"]} forKey:SGRKeyPlayerMenuLayout];
-    check([SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout)[@"main"] isEqual:[@[@"spotify.id:39"] arrayByAddingObjectsFromArray:original]]
+    NSMutableArray *promoted = [original mutableCopy];
+    [promoted insertObject:@"spotify.id:39" atIndex:2];
+    check([SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout)[@"main"] isEqual:promoted]
           && [SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout)[@"more"] isEqual:@[@"spotify.title:Code"]], @"main wins; malformed, reserved and unknown keys dropped");
     [prefs removeObjectForKey:SGRKeyPlayerMenuLayout];
     [prefs setObject:@[@[@{@"title": @"View song credits", @"identifier": @"39"},
@@ -569,7 +574,7 @@ static void checkSpotifyOptions(void) {
     SGRSheetRow *dna = liveRow(@"Explore SongDNA", @"86");
     dna.enabled = NO;
     [session setValue:@[@[lyrics, liveRow(@"Show Spotify Code", nil), dna],
-                        @[liveRow(@"View song credits", @"39"), liveRow(@"Go to album", @"36")]] forKey:@"groups"];
+                        @[liveRow(@"View song credits", @"39"), liveRow(@"Go to album", @"1")]] forKey:@"groups"];
     [session completeRowWaiters];
     check(session.fired == lyrics, @"cached Lyrics Off waits and fires live Lyrics On by stable ID");
     session.fired = nil;
@@ -634,6 +639,55 @@ static TestPlayerSession *playerSession(void) {
     session.direct = YES;
     session.items = ^NSArray *(UIButton *button) { return @[]; };
     return session;
+}
+
+static void checkPlayerDestinations(void) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSString *cache = SGRKeyPlayerMenuRows @".dj";
+    NSArray *defaults = SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout)[@"main"];
+    NSDictionary *old = @{@"main":[defaults subarrayWithRange:NSMakeRange(2, defaults.count - 2)], @"more":@[], @"hidden":@[]};
+    [prefs setObject:old forKey:SGRKeyPlayerMenuLayout];
+    check(SGRMenuLayoutValid(SGRKeyPlayerMenuLayout, old) &&
+          SGRMenuLayoutIsDefault(SGRKeyPlayerMenuLayout, SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout)) &&
+          [[prefs dictionaryForKey:SGRKeyPlayerMenuLayout] isEqual:old], @"previous default stays default without rewriting a backup");
+    SGRSheetRow *album = liveRow(@"Album", @"36"), *artist = liveRow(@"Artist", @"38");
+    album.path = [NSIndexPath indexPathForRow:0 inSection:0];
+    artist.path = [NSIndexPath indexPathForRow:1 inSection:0];
+    NSArray *groups = @[@[album, artist, liveRow(@"Credits", @"39")]];
+    TestPlayerSession *session = playerSession();
+    session.kind = @"dj";
+    [session setValue:groups forKey:@"groups"];
+    [session matchQuick];
+    [session storeRows];
+    check([actionTitles([session menu].children) isEqual:@[@"Go to Album", @"Go to Artist", @"Credits"]], @"default destinations precede Spotify once");
+    UITableViewController *page = editor();
+    check([[editorTitles(page, 0) subarrayWithRange:NSMakeRange(0, 2)] isEqual:@[@"Go to Album", @"Go to Artist"]],
+          @"player editor offers both destinations without Spotify discovery");
+    NSIndexPath *first = [NSIndexPath indexPathForRow:0 inSection:0];
+    NSIndexPath *second = [NSIndexPath indexPathForRow:1 inSection:0];
+    [page.tableView.dataSource tableView:page.tableView moveRowAtIndexPath:second toIndexPath:first];
+    [session storeRows];
+    check([actionTitles([session menu].children) isEqual:@[@"Go to Artist", @"Go to Album", @"Credits"]], @"live destinations follow drag order");
+    [page.tableView.dataSource tableView:page.tableView moveRowAtIndexPath:second toIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
+    [page.tableView.dataSource tableView:page.tableView moveRowAtIndexPath:first toIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+    check(SGRMenuLayoutValid(SGRKeyPlayerMenuLayout, [prefs dictionaryForKey:SGRKeyPlayerMenuLayout]) &&
+          [editorTitles(editor(), 2) isEqual:@[@"Go to Album"]] && [editorTitles(editor(), 1) isEqual:@[@"Go to Artist"]],
+          @"More and Hidden persist as valid player placements");
+    session = playerSession();
+    session.kind = @"dj";
+    UIMenu *cached = [session menu];
+    invokeAction(findAction(findSubmenu(cached.children, @"More").children, @"38"));
+    if (session.pick) session.pick();
+    [session setValue:groups forKey:@"groups"];
+    [session matchQuick];
+    [session completeRowWaiters];
+    check(session.fired == artist, @"pre-load More pick resolves the live artist by number");
+    for (UIMenu *menu in @[cached, [session visibleMenu:cached withRows:[session rowElements]]]) {
+        check([actionTitles(findSubmenu(menu.children, @"More").children) isEqual:@[@"Go to Artist"]] &&
+              !findAction(menu.children, @"38") && ![actionTitles(menu.children) containsObject:@"Go to Album"],
+              @"artist only in More and album hidden before and after loading");
+    }
+    for (NSString *key in @[cache, SGRKeyPlayerMenuCatalog, SGRKeyPlayerMenuLayout]) [prefs removeObjectForKey:key];
 }
 
 static void checkJamCache(void) {
@@ -734,7 +788,7 @@ static void checkSharedIdentifier(void) {
                    [[sheet valueForKey:@"title"] componentsJoinedByString:@","]]);
         }
         UITableViewController *page = editor();
-        check([editorTitles(page, 0).firstObject isEqual:@"A"] &&
+        check([editorTitles(page, 0)[2] isEqual:@"A"] &&
               [editorTitles(page, 1) isEqual:@[@"B", @"Other Spotify options"]],
               @"editor retains one A in Main and one B in More across track changes");
     }
@@ -765,7 +819,7 @@ static void checkColdTitles(void) {
         UITableViewController *page = editor();
         NSArray *titles = editorTitles(page, 0);
         check([editorTitles(page, 2) isEqual:@[@"A"]] && ![titles containsObject:@"A"] &&
-              [titles.firstObject isEqual:@"C"] && [titles indexOfObject:@"C" inRange:NSMakeRange(1, titles.count - 1)] == NSNotFound,
+              [titles[2] isEqual:@"C"] && [titles indexOfObject:@"C" inRange:NSMakeRange(3, titles.count - 3)] == NSNotFound,
               @"restored titles appear once in their saved editor sections");
     }
     [prefs removeObjectForKey:SGRKeyPlayerMenuRows @".track"];
@@ -1270,6 +1324,9 @@ static void checkPlayerRefresh(SGRMenuAnchor *front, UIView *title, UIControl *h
 
 @interface _TtC24ContextMenu_InternalImpl25ContextMenuViewController : UITableViewController
 @property (nonatomic) BOOL old, checked, disabled, expanded;
+@property (nonatomic) BOOL reversed;
+@property (nonatomic) NSInteger extendedCount, lastCellBuilds;
+@property (nonatomic) BOOL tailDisabled, tailReplaced, placeholderFilled;
 @property (nonatomic, strong) UIViewController *followUp;
 @property (nonatomic, copy) NSString *picked, *uri, *album, *trackTitle, *artist;
 @end
@@ -1282,12 +1339,28 @@ static void checkPlayerRefresh(SGRMenuAnchor *front, UIView *title, UIControl *h
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; }
 - (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return self.old ? 1 : self.expanded ? 3 : 2;
+    return self.extendedCount ?: (self.old ? 1 : self.expanded ? 3 : 2);
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [UITableViewCell new];
-    cell.textLabel.text = self.old ? @"Old action" : @[@"Credits", @"Add to queue", @"New action"][path.row];
-    cell.accessibilityIdentifier = self.old ? @"86" : @[@"39", @"11", @"44"][path.row];
+    if (path.row >= 3) {
+        if (path.row == 3) {
+            cell.accessibilityIdentifier = @"placeholder";
+            if (!self.placeholderFilled) return cell;
+        }
+        if (path.row == 4) cell.accessibilityIdentifier = @"afterPlaceholder";
+        if (path.row == self.extendedCount - 1) {
+            self.lastCellBuilds++;
+            cell.accessibilityIdentifier = self.tailReplaced ? @"replacement" : @"tail";
+            cell.userInteractionEnabled = !self.tailDisabled;
+            if (self.tailDisabled) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        }
+        cell.textLabel.text = [NSString stringWithFormat:@"Extra %ld", (long)path.row];
+        return cell;
+    }
+    NSInteger item = self.reversed ? 2 - path.row : path.row;
+    cell.textLabel.text = self.old ? @"Old action" : @[@"Credits", @"Add to queue", @"New action"][item];
+    cell.accessibilityIdentifier = self.old ? @"86" : @[@"39", @"11", @"44"][item];
     if (path.row == 0 || path.row == 1) {
         cell.userInteractionEnabled = !self.disabled && path.row == 0;
         if (self.checked || path.row == 1) cell.accessoryType = UITableViewCellAccessoryCheckmark;
@@ -1530,8 +1603,61 @@ static void checkTrackHighlightColors(void) {
     [front beginSession];
     UIView *wrapped = light(front);
     check(wrapped.superview == cell && tinted(wrapped, 0x3366FF) &&
-          CGRectContainsRect([wrapped convertRect:wrapped.bounds toView:cell], [title convertRect:title.bounds toView:cell]),
+          CGRectEqualToRect(wrapped.frame, CGRectMake(8, 0, 374, 112)),
           @"a wrapped track's grown highlight carries the outline around every line");
+    [front.session menuEnded];
+    HARNESS_AWAIT(!wrapped.superview);
+
+    title.frame = CGRectMake(16, 0, 180, 56);
+    UILabel *plays = [[UILabel alloc] initWithFrame:CGRectMake(150, 76, 150, 28)];
+    plays.text = @"Spotify plays: 680,145";
+    [cell.contentView addSubview:plays];
+    [front beginSession];
+    UIView *album = light(front);
+    check(tinted(album, 0x3366FF) && CGRectEqualToRect([album convertRect:album.bounds toView:cell], CGRectMake(8, 0, 374, 112)),
+          @"a count beside the inner row extends the outline to both track dividers");
+    [front.session menuEnded];
+    HARNESS_AWAIT(!album.superview);
+
+    [plays removeFromSuperview];
+    cell.clipsToBounds = YES;
+    cell.contentView.autoresizingMask = UIViewAutoresizingNone;
+    cell.contentView.frame = CGRectMake(0, 28, 390, 56);
+    row.frame = cell.contentView.bounds;
+    [row.layer insertSublayer:fill atIndex:0];
+    [front beginSession];
+    UIView *grown = light(front);
+    check(tinted(grown, 0x3366FF) && grown.layer.superlayer == row.layer &&
+          [row.layer.sublayers indexOfObject:grown.layer] > [row.layer.sublayers indexOfObject:fill] &&
+          CGRectEqualToRect([grown convertRect:grown.bounds toView:cell], CGRectMake(8, 0, 374, 112)),
+          @"a taller track keeps the Encore inset without clipping the outline to its natural-height mask");
+    [front.session menuEnded];
+    HARNESS_AWAIT(!grown.superview);
+    check(fill.superlayer == row.layer && !grown.layer.superlayer, @"dismissal removes only the grown highlight");
+
+    cell.bounds = CGRectMake(0, 0, 390, 52);
+    cell.contentView.frame = CGRectMake(0, -6, 390, 64);
+    row.frame = cell.contentView.bounds;
+    title.numberOfLines = 1;
+    title.text = @"Song";
+    title.frame = CGRectMake(16, 22, 180, 20);
+    fill.frame = row.bounds;
+    fill.path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(8, 0, 374, 64) cornerRadius:10].CGPath;
+    [front beginSession];
+    UIView *compact = light(front);
+    check(tinted(compact, 0x3366FF) && compact.layer.superlayer == row.layer &&
+          [row.layer.sublayers indexOfObject:compact.layer] > [row.layer.sublayers indexOfObject:fill] &&
+          CGRectEqualToRect([compact convertRect:compact.bounds toView:cell], CGRectMake(8, 0, 374, 52)),
+          @"a compact track keeps both outline edges inside the clipped cell above the natural-height fill");
+    [front.session menuEnded];
+    HARNESS_AWAIT(!compact.superview);
+    check(fill.superlayer == row.layer && !compact.layer.superlayer, @"dismissal preserves the compact track's fill");
+
+    UIView *unlit = [UIView new];
+    unlit.accessibilityIdentifier = SGRUnlitRowIdentifier;
+    [cell.contentView insertSubview:unlit belowSubview:row];
+    [front beginSession];
+    check(front.session && !light(front), @"an enlarged search card opts out even over an Encore fill");
     [front.session menuEnded];
     for (NSString *key in @[SGRKeyMenuHighlight, SGRKeyMenuHighlightRGB]) [prefs removeObjectForKey:key];
     accentRGB = 0x1ED760;
@@ -1836,16 +1962,73 @@ __attribute__((objc_runtime_name("NavigationUI_SheetImpl.ContainerViewController
 }
 @end
 
-static void checkLiveLayouts(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet) {
-    UIAction *initial = findAction(displayedMenu.children, @"spotify.id:39");
-    check(initial && initial.state == UIMenuElementStateOn && !(initial.attributes & UIMenuElementAttributesDisabled),
-          @"first populated sheet shows an enabled checked row");
-    UIMenu *before = displayedMenu;
-    sheet.checked = NO;
-    sheet.disabled = YES;
+static void checkUnchangedLayouts(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, dispatch_block_t done) {
+    NSInteger builds = sheet.lastCellBuilds;
+    [sheet viewDidLayoutSubviews];
+    [sheet viewDidLayoutSubviews];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        check(builds > 0 && sheet.lastCellBuilds == builds, @"unchanged relayouts never recreate the offscreen tail");
+        done();
+    });
+}
+
+static void checkOffscreenBatch(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, NSIndexPath *tail,
+                                dispatch_block_t done) {
+    [sheet.tableView performBatchUpdates:^{
+        sheet.tailReplaced = sheet.tailDisabled = YES;
+        [sheet.tableView deleteRowsAtIndexPaths:@[tail] withRowAnimation:UITableViewRowAnimationNone];
+        [sheet.tableView insertRowsAtIndexPaths:@[tail] withRowAnimation:UITableViewRowAnimationNone];
+    } completion:^(BOOL finished) {
+        HarnessWhen(@"same-count batch replaces the offscreen action and its state", ^BOOL{
+            UIAction *replacement = findAction(displayedMenu.children, @"spotify.id:replacement");
+            return !findAction(displayedMenu.children, @"spotify.id:tail") &&
+                replacement.state == UIMenuElementStateOn && (replacement.attributes & UIMenuElementAttributesDisabled);
+        }, ^{ checkUnchangedLayouts(sheet, done); });
+    }];
+}
+
+static void checkOffscreenReload(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, dispatch_block_t done) {
+    NSIndexPath *tail = [NSIndexPath indexPathForRow:79 inSection:0];
+    UIAction *first = findAction(displayedMenu.children, @"spotify.id:tail");
+    check(first && !(first.attributes & UIMenuElementAttributesDisabled) && ![sheet.tableView cellForRowAtIndexPath:tail],
+          @"the enabled last action comes from an offscreen row");
+    sheet.tailDisabled = YES;
+    sheet.placeholderFilled = YES;
     [sheet.tableView reloadData];
-    [sheet.view setNeedsLayout];
-    [sheet.view layoutIfNeeded];
+    [sheet.tableView layoutIfNeeded];
+    HarnessWhen(@"same-size reload updates the offscreen check and enablement", ^BOOL{
+        UIAction *action = findAction(displayedMenu.children, @"spotify.id:tail");
+        return action.state == UIMenuElementStateOn && (action.attributes & UIMenuElementAttributesDisabled) &&
+            findAction(displayedMenu.children, @"spotify.id:placeholder");
+    }, ^{
+        sheet.tailDisabled = NO;
+        [sheet.tableView reloadRowsAtIndexPaths:@[tail] withRowAnimation:UITableViewRowAnimationNone];
+        HarnessWhen(@"reloading one offscreen row restores the action", ^BOOL{
+            UIAction *action = findAction(displayedMenu.children, @"spotify.id:tail");
+            return action && action.state == UIMenuElementStateOff && !(action.attributes & UIMenuElementAttributesDisabled);
+        }, ^{ checkOffscreenBatch(sheet, tail, done); });
+    });
+}
+
+static void checkSparseLayout(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, dispatch_block_t done) {
+    check(!findAction(displayedMenu.children, @"spotify.id:placeholder"), @"an untitled placeholder has no action");
+    checkUnchangedLayouts(sheet, ^{
+        NSInteger builds = sheet.lastCellBuilds;
+        UITableViewCell *cell = [sheet.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];
+        cell.userInteractionEnabled = NO;
+        [sheet viewDidLayoutSubviews];
+        HarnessWhen(@"visible row after an unreadable placeholder updates at its own path", ^BOOL{
+            UIAction *action = findAction(displayedMenu.children, @"spotify.id:afterPlaceholder");
+            return (action.attributes & UIMenuElementAttributesDisabled) != 0;
+        }, ^{
+            check(sheet.lastCellBuilds == builds, @"a sparse visible update does not recreate the tail");
+            checkOffscreenReload(sheet, done);
+        });
+    });
+}
+
+static void checkDisabledLayout(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet,
+                                UIAction *initial, UIMenu *before) {
     UIMenu *native = [front.session visibleMenu:before withRows:[front.session rowElements]];
     for (UIMenu *menu in @[displayedMenu, native]) {
         UIAction *updated = findAction(menu.children, @"spotify.id:39");
@@ -1855,19 +2038,69 @@ static void checkLiveLayouts(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImp
     }
     invokeAction(initial);
     check(!front.session.pick && !sheet.picked, @"neither old nor current actions fire a disabled live row");
-    sheet.expanded = YES;
+    sheet.extendedCount = 80;
     sheet.disabled = NO;
     [sheet.tableView reloadData];
     [sheet.view setNeedsLayout];
     [sheet.view layoutIfNeeded];
-    UIAction *current = findAction(displayedMenu.children, @"spotify.id:39");
-    check(findAction(displayedMenu.children, @"spotify.id:44") && current && !(current.attributes & UIMenuElementAttributesDisabled),
-          @"later populated layout adds a row and enables the original one");
-    invokeAction(initial);
-    check(!front.session.pick, @"an old checkmark cannot invert the newly unchecked option");
-    invokeAction(current);
-    check(front.session.pick != nil, @"the updated live action accepts a pick");
-    [front.session menuEnded];
+    HarnessWhen(@"expanded live menu", ^BOOL{ return findAction(displayedMenu.children, @"spotify.id:44") != nil; }, ^{
+        UIAction *current = findAction(displayedMenu.children, @"spotify.id:39");
+        check(current && !(current.attributes & UIMenuElementAttributesDisabled),
+              @"later populated layout adds a row and enables the original one");
+        checkSparseLayout(sheet, ^{
+            invokeAction(initial);
+            check(!front.session.pick, @"an old checkmark cannot invert the newly unchecked option");
+            invokeAction(current);
+            check(front.session.pick != nil, @"the updated live action accepts a pick");
+            [front.session menuEnded];
+        });
+    });
+}
+
+static void checkLiveLayouts(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet) {
+    UIAction *initial = findAction(displayedMenu.children, @"spotify.id:39");
+    check(initial && initial.state == UIMenuElementStateOn && !(initial.attributes & UIMenuElementAttributesDisabled),
+          @"first populated sheet shows an enabled checked row");
+    UIMenu *before = displayedMenu;
+    sheet.checked = NO;
+    [sheet.tableView reloadData];
+    [sheet.view setNeedsLayout];
+    [sheet.view layoutIfNeeded];
+    sheet.disabled = YES;
+    [sheet.tableView reloadData];
+    [sheet.view setNeedsLayout];
+    [sheet.view layoutIfNeeded];
+    check(displayedMenu == before, @"a layout burst does not publish an intermediate toggle state");
+    HarnessWhen(@"coalesced live state", ^BOOL{ return displayedMenu != before; }, ^{
+        checkDisabledLayout(front, sheet, initial, before);
+    });
+}
+
+static void checkPageSelection(UIViewController *wrapper, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet) {
+    for (NSString *change in @[@"reordered", @"missing", @"disabled"]) {
+        sheet.expanded = YES;
+        sheet.reversed = sheet.disabled = NO;
+        [sheet.tableView reloadData];
+        SGRMenuSession *session = [SGRMenuSession new];
+        session.pageLayoutKey = SGRKeyAlbumMenuLayout;
+        session.presented = wrapper;
+        [session hide];
+        [session rowsChanged];
+        BOOL removing = [change isEqual:@"missing"];
+        UIAction *action = findAction(session.menu.children, removing ? @"spotify.id:44" : @"spotify.id:39");
+        if (removing) invokeAction(action);
+        sheet.expanded = !removing;
+        sheet.reversed = [change isEqual:@"reordered"];
+        sheet.disabled = [change isEqual:@"disabled"];
+        [sheet.tableView reloadData];
+        [sheet.tableView layoutIfNeeded];
+        if (!removing) invokeAction(action);
+        if (session.pick) session.pick();
+        UIView *container = wrapper.presentationController.containerView;
+        check(action && !sheet.picked && container.userInteractionEnabled && container.alpha == 1,
+              [NSString stringWithFormat:@"%@ page row reveals the native sheet instead of selecting", change]);
+    }
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyAlbumMenuCatalog];
 }
 
 static void checkLatePlayerChild(UIViewController *player, SGRMenuAnchor *front, BOOL expired, dispatch_block_t done) {
@@ -1902,7 +2135,17 @@ static void checkLatePlayerChild(UIViewController *player, SGRMenuAnchor *front,
             dispatch_block_t closed = ^{
                 HarnessWhen(@"closing removes the hidden presentation", ^BOOL{
                     return !player.presentedViewController && !sheet.view.window && !SGRDropdownSource(window);
-                }, done);
+                }, ^{
+                    if (!expired) { done(); return; }
+                    [player presentViewController:wrapper animated:NO completion:^{
+                        [sheet viewDidLayoutSubviews];
+                        UIView *native = wrapper.presentationController.containerView;
+                        check(!SGRSystemMenuHolds(wrapper) && native.alpha == 1 && native.userInteractionEnabled,
+                              @"reusing a dismissed player wrapper without a takeover leaves its native sheet interactive");
+                        checkPageSelection(wrapper, sheet);
+                        [player dismissViewControllerAnimated:NO completion:done];
+                    }];
+                });
             };
             if (expired) {
                 SGRDropdownInterrupt(window);
@@ -2192,6 +2435,10 @@ static void checkDelayedSheet(UIWindowScene *scene, dispatch_block_t done) {
         }, ^{
             __auto_type sheet = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
             sheet.checked = YES;
+            __auto_type table = [_TtC24ContextMenu_InternalImplP33_8435B466A27588C97AB8E35FE583992A20ContextMenuTableView new];
+            sheet.tableView = table;
+            table.delegate = sheet;
+            table.dataSource = sheet;
             sheet.modalPresentationStyle = UIModalPresentationOverFullScreen;
             [player presentViewController:sheet animated:NO completion:^{
                 HarnessWhen(@"current sheet supplies live rows", ^BOOL{ return delivered && displayedMenu; }, ^{
@@ -2240,6 +2487,7 @@ static void runChecks(UIWindowScene *scene) {
     checkAbandonedPage();
     checkSpotifyOptions();
     checkSpotifyIDShift();
+    checkPlayerDestinations();
     checkJamCache();
     checkCachedIdentity();
     checkOpenMigration();
@@ -2253,7 +2501,7 @@ static void runChecks(UIWindowScene *scene) {
     NSDictionary *migrated = SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout);
     NSArray<NSString *> *mainIDs = migrated[@"main"];
     NSArray<NSString *> *moreIDs = migrated[@"more"];
-    check(mainIDs.count >= 4 && [[mainIDs subarrayWithRange:NSMakeRange(0, 4)] isEqual:@[@"sound", @"save", @"customVideo", @"background"]],
+    check(mainIDs.count >= 6 && [[mainIDs subarrayWithRange:NSMakeRange(0, 6)] isEqual:@[@"spotify.id:36", @"spotify.id:38", @"sound", @"save", @"customVideo", @"background"]],
           [NSString stringWithFormat:@"saved main order preserved verbatim (%@)", mainIDs]);
     check([moreIDs isEqualToArray:@[@"queue", @"spotify"]],
           [NSString stringWithFormat:@"saved more order preserved verbatim (%@)", moreIDs]);
