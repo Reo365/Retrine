@@ -134,6 +134,7 @@ their check executable in the workflow.
 | `connection-test-settings/check.sh` | Catalyst lifecycle assertions with a fake backend. |
 | `driver/auth-check.sh` | Foundation driver-token rotation, header and diagnostic-redaction checks; runs with `driver/phone-check.py`. |
 | `driver/command-check.sh` | Driver command classification and log-cursor sequence with the real log buffer. |
+| `external-audio/check.sh` | Host checks for the external-audio coordinator chain and zarz gateway: signing vectors, resource hashes, wire headers separate from geeked, MPD/BTS manifest parsing (including r-less segment runs), the non-blocking Atmos segment assembly, source priority/fallback isolation, and FLAC/EC-3 container fixtures. |
 | `fluid-clip/build.sh` | Generated cover/video, decoded-frame and loop assertions. |
 | `haptics/build.sh` | `build/track`: synthetic ISRC/protobuf/catalog assertions. |
 | `head-gestures/build.sh` | Synthetic motion traces with expected gestures. |

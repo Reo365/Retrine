@@ -61,6 +61,9 @@ int main(void) {
                   [NSString stringWithFormat:@"bitrateLevel %@ reads %@, %@, with a sentence (got %@, %@)", level, redesign[level][0], redesign[level][1],
                    SGAudioTierBadgeName(tier), SGAudioTierRateText(tier, 0)]);
         }
+        check([SGAudioTierName(SGAudioTierDolbyAtmos) isEqualToString:@"Dolby Atmos"]
+              && [SGAudioTierBadgeName(SGAudioTierDolbyAtmos) isEqualToString:@"Dolby Atmos"],
+              @"Dolby Atmos keeps its badge name");
         check([SGAudioTierRateText(SGAudioTierLossless24, 48000) isEqualToString:@"24-bit/48 kHz"], @"a lossless rate reported is the one read");
         check([SGAudioTierFootnote(SGAudioTierVeryHigh) isEqualToString:@"Playing now · Spotify Very high"], @"the footnote names Spotify's own tier");
         check(!SGAudioTierBadgeName(SGAudioTierNone) && !SGAudioTierRateText(SGAudioTierNone, 44100) && !SGAudioTierSummary(SGAudioTierNone)

@@ -205,6 +205,27 @@ static UIMenu *levels(NSInteger stored, BOOL cellular, BOOL online) {
     return section([NSString stringWithFormat:@"%@\n%@", title, when], rows);
 }
 
+// External audio's own file qualities while it plays the current song; choosing one switches the
+// external source at once, without touching Spotify's streaming setting.
+static UIMenu *externalLevels(void) {
+    NSInteger playing = SGExternalAudioPlayingQuality();
+    NSInteger preferred = SGExternalAudioPreferredQuality();
+    NSInteger selected = playing != SGExternalAudioQualityNone ? playing : preferred;
+    NSMutableArray<UIAction *> *rows = [NSMutableArray array];
+    for (NSNumber *choice in SGRExternalQualityChoices()) {
+        NSInteger quality = choice.integerValue;
+        NSString *label = SGRExternalQualityName(quality);
+        if (!label) continue;
+        UIAction *row = [UIAction actionWithTitle:label image:nil identifier:nil handler:^(__unused UIAction *action) {
+            SGExternalAudioSelectQuality(quality);
+            SGAudioQualityRefresh();
+        }];
+        if (quality == selected) row.state = UIMenuElementStateOn;
+        [rows addObject:row];
+    }
+    return section(SGL(@"settings.external.title", @"External audio"), rows);
+}
+
 // Spotify's own page, under why there are no levels over it.
 static UIMenu *page(NSString *why) {
     UIAction *open = [UIAction actionWithTitle:SGL(@"player.audio_quality.menu.settings", @"Quality Settings")
@@ -217,7 +238,10 @@ static UIMenu *page(NSString *why) {
 
 void SGRQualityOffer(void (^answer)(NSArray<UIMenuElement *> *)) {
     if (SGRPlayerPlaysElsewhere()) {
-        answer(@[page(SGL(@"player.audio_quality.menu.other_device", @"Playing on another device"))]);
+        NSMutableArray<UIMenuElement *> *sections = [NSMutableArray array];
+        if (SGExternalAudioPlaying()) [sections addObject:externalLevels()];
+        [sections addObject:page(SGL(@"player.audio_quality.menu.other_device", @"Playing on another device"))];
+        answer(sections);
         return;
     }
     SPTDataSaverController *dataSaver = sg_dataSaver;
@@ -229,8 +253,15 @@ void SGRQualityOffer(void (^answer)(NSArray<UIMenuElement *> *)) {
         if (preferences && ![preferences respondsToSelector:getter]) preferences = nil;
         NSInteger stored = preferences ? (cellular ? preferences.audioPlayBitrate : preferences.audioPlayBitrateNonMetered) : 0;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (preferences) answer(@[levels(stored, cellular, online), page(nil)]);
-            else answer(@[page(held ? SGL(@"player.audio_quality.menu.data_saver", @"Data Saver is on") : nil)]);
+            NSMutableArray<UIMenuElement *> *sections = [NSMutableArray array];
+            if (SGExternalAudioPlaying()) [sections addObject:externalLevels()];
+            if (preferences) {
+                [sections addObject:levels(stored, cellular, online)];
+                [sections addObject:page(nil)];
+            } else {
+                [sections addObject:page(held ? SGL(@"player.audio_quality.menu.data_saver", @"Data Saver is on") : nil)];
+            }
+            answer(sections);
         });
     });
 }

@@ -1,6 +1,7 @@
 // The streaming quality menu on the redesigned player's audio quality badge (PlayerQualityMenu.x, #699/#709).
 #import <UIKit/UIKit.h>
 #import "Core/SGLocalize.h"
+#import "Shared/ExternalAudio/ExternalAudio.h"
 
 // Spotify's streaming quality setting, as its page stores it (seen on 9.1.90 and 9.2.10): 0 automatic, then the levels
 // of the file playing from low on. nil for a number that nothing is known of.
@@ -24,6 +25,28 @@ static inline NSArray<NSNumber *> *SGRQualityChoices(NSString *account, NSIntege
         if (stored == more || (more == 4 && account.integerValue >= 1)) [choices addObject:@(more)];
     }
     return choices;
+}
+
+// The external source's quality choices on the same chip while its file plays: Dolby Atmos, Hi-Res lossless,
+// Lossless. Only these lossless tiers are ever requested; Spotify's own lossy levels stay in its section.
+static inline NSArray<NSNumber *> *SGRExternalQualityChoices(void) {
+    return @[@(SGExternalAudioQualityDolbyAtmos), @(SGExternalAudioQualityHiResLossless),
+             @(SGExternalAudioQualityLossless), @(SGExternalAudioQualityHigh)];
+}
+
+static inline NSString *SGRExternalQualityName(NSInteger quality) {
+    switch (quality) {
+        case SGExternalAudioQualityDolbyAtmos:
+            return SGL(@"player.audio_quality.tier.dolby_atmos", @"Dolby Atmos");
+        case SGExternalAudioQualityHiResLossless:
+            return SGL(@"settings.external.quality.hires", @"Hi-Res lossless");
+        case SGExternalAudioQualityLossless:
+            return SGL(@"player.audio_quality.tier.lossless", @"Lossless");
+        case SGExternalAudioQualityHigh:
+            return SGL(@"player.audio_quality.tier.high320", @"High 320kbps");
+        default:
+            return nil;
+    }
 }
 
 UIMenu *SGRQualityMenu(void);

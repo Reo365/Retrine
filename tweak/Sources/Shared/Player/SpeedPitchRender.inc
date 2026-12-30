@@ -349,8 +349,10 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
     BOOL starting = atomic_load_explicit(&output->sleepStarting, memory_order_relaxed) &&
                     atomic_exchange(&output->sleepStarting, false);
     float target = loadFloat(&sg_sleepLevelBits);
+    float slew = loadFloat(&sg_sleepSlewBits);
+    if (!(slew > 0) || slew > kGainSlew) slew = (float)kGainSlew;
     float sleepFrom = starting || beginsMusic ? target : output->sleepGain;
-    float most = (float)(frames / (kGainSlew * rate));
+    float most = (float)(frames / (slew * rate));
     float sleepTo = sleepFrom + fmaxf(-most, fminf(target - sleepFrom, most));
     output->sleepGain = sleepTo;
     float balance = musicBuffer && channels >= 2

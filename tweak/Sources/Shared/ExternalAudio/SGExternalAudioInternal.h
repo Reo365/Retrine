@@ -6,10 +6,20 @@ NS_ASSUME_NONNULL_BEGIN
 #define SGExternalAudioAPIToken @"amp_29b2lIr4mze4tK-P8QDOxfMZ9anCgJ9_uGTUks3nIyo"
 #define SGExternalAudioDefaultServer @"https://music-api.geeked.wtf"
 #define SGExternalAudioDefaultOrigin @"https://monochrome.st"
+#define SGKeyExternalAudioLastStatus @"spotifyglass.externalAudio.lastStatus"
+#define SGKeyExternalAudioCacheIndex @"spotifyglass.externalAudio.cacheIndex"
 
 NSString *SGExternalAudioServerBase(void);   // the server, with a trailing slash removed
 NSString *SGExternalAudioOrigin(void);       // the Origin header's value
 NSString *SGExternalAudioUserAgent(void);    // the browser the requests speak as
+void SGExternalAudioSetStatus(NSString *status);
+// Whether the network in use is not the metered kind (the Wi-Fi-only and data-saver
+// gates read it).
+BOOL SGExternalNetworkAffordable(void);
+// Bumped whenever a new fetch begins; in-flight ladder steps read it and abandon
+// themselves when it has moved on, so superseded requests stop hitting the sources.
+NSUInteger SGExternalAudioFetchEpoch(void);
+NSString *SGExternalAudioStatus(void);
 double SGExternalTurnstileJWTExpiry(NSString *jwt);  // exp from the payload, 0 when unreadable
 
 NS_ASSUME_NONNULL_END

@@ -96,7 +96,10 @@ static NSString *SGServerPath(NSString *path) {
     void (^done)(NSString *, NSString *) = _done;
     _done = nil;
     if (token.length) [self exchange:token done:done];
-    else done(nil, @"the widget did not answer");
+    else {
+        SGExternalAudioSetStatus(@"Turnstile: widget did not return a token");
+        done(nil, @"the widget did not answer");
+    }
 }
 
 // The same URLSession the server client uses, and the same User-Agent: the JWT answers only to the
@@ -121,6 +124,10 @@ static NSString *SGServerPath(NSString *path) {
             for (NSString *key in @[@"access_token", @"jwt", @"token"])
                 if ([body[key] isKindOfClass:NSString.class] && [(NSString *)body[key] length]) jwt = body[key];
             dispatch_async(dispatch_get_main_queue(), ^{
+                SGExternalAudioSetStatus(jwt
+                    ? @"Turnstile: token exchange succeeded"
+                    : [NSString stringWithFormat:@"Turnstile: exchange HTTP %ld (%@)",
+                        (long)status, err.localizedDescription ?: @"no token"]);
                 done(jwt, jwt ? nil : [NSString stringWithFormat:@"the exchange answered %ld", (long)status]);
             });
         }] resume];
@@ -162,6 +169,7 @@ void SGExternalTurnstileJWT(BOOL forceRefresh, void (^done)(NSString *, NSString
         NSString *cached = SGExternalTurnstileCachedJWT();
         if (cached) { done(cached, nil); return; }
     }
+    SGExternalAudioSetStatus(@"Turnstile: solving challenge");
     void (^deliver)(NSString *, NSString *) = ^(NSString *jwt, NSString *error) {
         SGTurnstileLock();
         void (^waiters)(NSString *, NSString *) = SGTurnstileWaiters;

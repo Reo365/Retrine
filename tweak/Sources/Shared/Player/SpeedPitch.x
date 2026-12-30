@@ -300,6 +300,7 @@ static double sg_outputGain = 1, sg_outputThreshold = INFINITY, sg_outputRelease
 // The timer publishes the process-wide fade level through SGPlayerSetGain.
 // Outputs only read it; no output can overwrite it during a start or handoff.
 static atomic_uint sg_sleepLevelBits;
+static atomic_uint sg_sleepSlewBits;        // seconds for a full 0-to-1 move
 static atomic_bool sg_holdMuted;
 static _Atomic float sg_balanceTarget;      // signed fraction; NaN is instantaneous master bypass
 
@@ -979,13 +980,20 @@ BOOL SGPlayerFades(void) {
     return asked > 0 && asked < 1;
 }
 
-void SGPlayerSetGain(float gain) {
+void SGPlayerSetGainRamp(float gain, double seconds) {
     if (!sg_reachable) {
         static int logged;
         if (logged++ < 1) SGLog(@"audio: Spotify's output was not reached, the gain cannot apply");
     }
+    float slew = (!(seconds > 0) || seconds > kGainSlew) ? (float)kGainSlew
+        : (float)MAX(seconds, 0.005);
+    storeFloat(&sg_sleepSlewBits, slew);
     unsigned bits = SGOutputBits(fmaxf(0, fminf(gain, 1)));
     if (atomic_exchange(&sg_sleepLevelBits, bits) != bits) bumpControlGen();
+}
+
+void SGPlayerSetGain(float gain) {
+    SGPlayerSetGainRamp(gain, kGainSlew);
 }
 
 void SGPlayerSetHoldMuted(BOOL muted) {
@@ -1274,6 +1282,7 @@ double SGPlayerNativePlaybackSpeed(SPTPlayerState *state) {
     sg_accepted.follows = SGEnabled(SGKeyPitchFollowsSpeed);
     storeFloat(&sg_speedBits, 1);
     storeFloat(&sg_sleepLevelBits, 1);
+    storeFloat(&sg_sleepSlewBits, (float)kGainSlew);
     [NSNotificationCenter.defaultCenter addObserverForName:SGOutputBalanceDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
         atomic_store_explicit(&sg_balanceTarget, note.object ? [note.object floatValue] / 100 : NAN, memory_order_relaxed);
         bumpControlGen();

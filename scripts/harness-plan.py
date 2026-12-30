@@ -480,6 +480,8 @@ HARNESSES = [
     {"name": "Lossless coordinator", "dir": "lossless", "theos": True,
      "inputs": ["tweak/Sources/Shared/Lossless/Lossless.x", "tweak/Sources/Shared/Lossless/SGSourceEvents.x"],
      "run": "sh harness/lossless/coordinator.sh"},
+    {"name": "External audio", "dir": "external-audio", "simulator": False,
+     "run": "sh harness/external-audio/check.sh"},
     {"name": "Sing downloads", "dir": "sing",
      "run": "sh harness/sing/download/build.sh && CFFIXED_USER_HOME=$(mktemp -d) harness/sing/build/download dev && CFFIXED_USER_HOME=$(mktemp -d) harness/sing/build/download combined && CFFIXED_USER_HOME=$(mktemp -d) harness/sing/build/download drops"},
     {"name": "Sing render regressions", "dir": "sing",
@@ -549,6 +551,7 @@ SHARED_PREFERENCE_DOMAINS = {
     "now-playing": {"local-files", "now-playing", "shader-port"},
     "dj-check": {"adblock", "dj-queue"},
     "volume-check": {"haptics-page", "player"},
+    "quality": {"external-audio", "player"},
     "state-check": {"lyrics-sources", "motion"},
 }
 

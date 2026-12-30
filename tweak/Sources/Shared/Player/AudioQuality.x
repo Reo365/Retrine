@@ -443,6 +443,7 @@ static UILabel *summaryLabel(NSString *text, UIFontTextStyle style, UIFontWeight
     UIImage *summaryGlyph = [UIImage systemImageNamed:symbol withConfiguration:size];
     if (!summaryGlyph && tier == SGAudioTierDolbyAtmos)
         summaryGlyph = SGSpatialGlyph(kSummaryGlyphSize);
+    summaryGlyph = [summaryGlyph imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     UIImageView *glyph = [[UIImageView alloc] initWithImage:summaryGlyph
         ?: [UIImage systemImageNamed:@"waveform" withConfiguration:size]];
     glyph.tintColor = UIColor.labelColor;

@@ -18,6 +18,13 @@
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "Shared/AlbumQueue/AlbumQueueNotice.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
+#import "Shared/ExternalAudio/ExternalAudio.h"
+
+// The external audio source is not part of the player UI mock: its chip section stays hidden.
+BOOL SGExternalAudioPlaying(void) { return NO; }
+NSInteger SGExternalAudioPlayingQuality(void) { return SGExternalAudioQualityNone; }
+NSInteger SGExternalAudioPreferredQuality(void) { return SGExternalAudioQualityDolbyAtmos; }
+void SGExternalAudioSelectQuality(NSInteger quality) {}
 
 // No Spotify audio unit in the UI mock.
 static NSUInteger spectrumReaders;

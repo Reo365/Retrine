@@ -8,6 +8,7 @@ static NSUInteger invalidations;
 void SGLogRemember(NSString *line) { [logs addObject:line]; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 NSString *SGURIString(id uri) { return uri; }
+SPTPlayerState *SGPlayerState(void) { return nil; }
 BOOL SGPlayerPlaybackIsLocal(void) { return local; }
 BOOL SGPlayerPlaybackIsRemote(void) { return remote; }
 static void checkDetails(void) { invalidations++; }
@@ -131,6 +132,12 @@ int main(void) {
         // Premium account (audio-quality >= 1): includes Very High; Lossless only when stored.
         REQUIRE([SGRQualityChoices(@"1", 3) isEqual:(@[@0, @1, @2, @3, @4])]);
         REQUIRE([SGRQualityChoices(@"1", 5) isEqual:(@[@0, @1, @2, @3, @4, @5])]);
+        // External audio's chip choices: only the lossless tiers, never Spotify's lossy levels.
+        REQUIRE([SGRExternalQualityChoices() isEqual:(@[@0, @1, @2])]);
+        REQUIRE([SGRExternalQualityName(0) isEqual:@"Dolby Atmos"]);
+        REQUIRE([SGRExternalQualityName(1) isEqual:@"Hi-Res lossless"]);
+        REQUIRE([SGRExternalQualityName(2) isEqual:@"Lossless"]);
+        REQUIRE(SGRExternalQualityName(-1) == nil && SGRExternalQualityName(3) == nil);
         REQUIRE(SGRChipReach.bottom == 23 && SGRChipOverControls == 10);
 
         puts("PASS mutable quality report, duplicate, absent vs zero, remote handoff, inactive deferral and quality menu rules");
