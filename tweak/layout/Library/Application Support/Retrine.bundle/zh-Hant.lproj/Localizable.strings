@@ -6520,7 +6520,6 @@
 "party.waiting" = "正在等待曲目";
 "player.audio_quality.summary.dolby_atmos" = "在空間聲場中混音的 Dolby Atmos 音效。";
 "player.audio_quality.tier.dolby_atmos" = "Dolby Atmos";
-"settings.external.cache.stat" = "快取";
 "settings.external.cellular320" = "行動網路保持 320kbps";
 "settings.external.cellular320.subtitle" = "關閉僅 Wi-Fi 後，行動網路上的下載取 320 檔而不是無損。";
 "settings.external.clearcache" = "清空快取";
@@ -6528,8 +6527,6 @@
 "settings.external.default" = "（內建）";
 "settings.external.diagnostics" = "診斷";
 "settings.external.diagnostics.clear" = "清除日誌";
-"settings.external.diagnostics.log" = "最近日誌";
-"settings.external.diagnostics.none" = "還沒有記錄。";
 "settings.external.diagnostics.title" = "外部音訊診斷";
 "settings.external.footer" = "播放歌曲時，Retrine 會按標題、藝人與 ISRC 向你的伺服器請求同一首歌並下載。就緒後播放切換到下載的音源，在歌曲切換或你拖動進度之前 Spotify 自己的音訊保持靜音。只有伺服器為該歌曲提供 Dolby Atmos 時才會播放。";
 "settings.external.origin" = "Origin 標頭";

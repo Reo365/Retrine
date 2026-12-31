@@ -6306,7 +6306,6 @@ Premium, 광고 및 개인정보 페이지에서 포팅된 기능: 광고 숨기
 "party.waiting" = "트랙 대기 중";
 "player.audio_quality.summary.dolby_atmos" = "공간 음장으로 믹스된 Dolby Atmos 사운드입니다.";
 "player.audio_quality.tier.dolby_atmos" = "Dolby Atmos";
-"settings.external.cache.stat" = "캐시";
 "settings.external.cellular320" = "모바일 데이터는 320kbps로 제한";
 "settings.external.cellular320.subtitle" = "Wi-Fi 전용을 끈 상태에서 모바일 데이터로는 무손실 대신 320 티어를 받습니다.";
 "settings.external.clearcache" = "캐시 비우기";
@@ -6314,8 +6313,6 @@ Premium, 광고 및 개인정보 페이지에서 포팅된 기능: 광고 숨기
 "settings.external.default" = "(내장)";
 "settings.external.diagnostics" = "진단";
 "settings.external.diagnostics.clear" = "기록 지우기";
-"settings.external.diagnostics.log" = "최근 기록";
-"settings.external.diagnostics.none" = "아직 기록이 없습니다.";
 "settings.external.diagnostics.title" = "외부 음원 진단";
 "settings.external.footer" = "곡이 재생되는 동안 Retrine이 제목·아티스트·ISRC로 같은 곡을 서버에 요청해 내려받습니다. 준비되면 재생이 내려받은 음원으로 옮겨가고, 곡이 바뀌거나 탐색하기 전까지 Spotify 자체 오디오는 무음이 됩니다. 돌비 애트모스는 서버가 해당 곡을 제공할 때만 재생됩니다.";
 "settings.external.origin" = "Origin 헤더";

@@ -276,9 +276,11 @@ static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *
     }
     id transport = sgCosmosTransport;
     if (!transport || !trackURI.length || ![trackURI hasPrefix:@"spotify:track:"]) {
+        SGLog(@"external: the metadata call waits for Spotify's transport");
         done(nil, nil);
         return;
     }
+    SGLog(@"external: the metadata call goes out");
     // GetEntityRequest { uri(1) }
     NSString *uri = trackURI;
     NSUInteger uriBytes = [uri lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
@@ -308,6 +310,8 @@ static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (trackURI.length && (isrc.length || name.length))
                         sgTrackMeta[trackURI] = @{@"isrc": isrc ?: @"", @"name": name ?: @""};
+                    if (isrc.length) SGLog(@"external: the metadata answered with the isrc %@", isrc);
+                    else SGLog(@"external: the metadata answered without an isrc");
                     if (!answered) { answered = YES; done(isrc, name); }
                 });
             }];
@@ -317,7 +321,11 @@ static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *
     if (call) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
             dispatch_get_main_queue(), ^{
-                if (!answered) { answered = YES; done(nil, nil); }
+                if (!answered) {
+                    answered = YES;
+                    SGLog(@"external: the metadata call timed out");
+                    done(nil, nil);
+                }
             });
     } else if (!answered) {
         answered = YES;

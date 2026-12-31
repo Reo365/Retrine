@@ -82,7 +82,7 @@ static NSString *SGExternalAudioValue(NSString *(*read)(void), NSString *fallbac
 }
 
 // One logged line, compressed for reading: the module prefixes come off and the
-// longest repeating sentences turn into short forms, newest first in the page.
+// longest repeating sentences turn into short forms.
 static NSString *SGExternalDiagCompact(NSString *text) {
     NSString *line = text;
     for (NSString *prefix in @[@"external: ", @"zarz: ", @"audio: "])
@@ -119,58 +119,141 @@ static NSString *SGExternalDiagCompact(NSString *text) {
     return line.length > 140 ? [[line substringToIndex:140] stringByAppendingString:@"…"] : line;
 }
 
-// The diagnostics page: what the last attempt did, and the external-audio lines the
-// mod logged since this page last cleared them — readable without a FLEX build.
-UIViewController *SGExternalAudioDiagnosticsPage(void) {
-    static uint64_t logCutoff;
-    SGModRow *status = SGStatRow(SGL(@"settings.external.last_attempt", @"Last attempt"), ^{
-        return SGExternalAudioStatus() ?: @"—";
-    });
-    SGModRow *sessions = SGStatRow(SGL(@"settings.external.zarz_session", @"Zarz sessions"), ^{
-        return SGZarzSessionStatusLine();
-    });
-    SGModRow *cache = SGStatRow(SGL(@"settings.external.cache.stat", @"Cache"), ^{
-        NSUInteger count = 0;
-        unsigned long long bytes = 0;
-        for (NSDictionary *entry in [NSUserDefaults.standardUserDefaults
-                arrayForKey:SGKeyExternalAudioCacheIndex] ?: @[]) {
-            if (![entry isKindOfClass:NSDictionary.class]) continue;
-            count++;
-            bytes += [entry[@"bytes"] isKindOfClass:NSNumber.class]
-                ? [entry[@"bytes"] unsignedLongLongValue] : 0;
-        }
-        return [NSString stringWithFormat:@"%lu · %.0f MB", (unsigned long)count,
-            bytes / 1024.0 / 1024.0];
-    });
-    SGModRow *clear = SGActionRow(SGL(@"settings.external.diagnostics.clear", @"Clear the log"),
-        nil, ^{ logCutoff = SGLogLastSeq(); });
-    clear.symbol = @"arrow.counterclockwise";
+static uint64_t sgDiagCutoff;
 
-    // Newest first, one line each: time, then the compressed message.
-    NSMutableArray<NSString *> *lines = [NSMutableArray new];
-    for (NSDictionary *entry in [[SGLogRecent(logCutoff) reverseObjectEnumerator]
-            allObjects]) {
+// The console page: a terminal-like live view of the external-audio log — dark,
+// monospaced, colored by outcome, newest at the bottom, refreshing while open.
+@interface SGExternalDiagConsolePage : SGPage
+@end
+
+@implementation SGExternalDiagConsolePage {
+    NSMutableArray<NSDictionary *> *_rows;   // {when: NSDate, text: NSString, kind: NSString}
+    NSString *_rendered;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    SGPageLoads(self);
+    self.title = SGL(@"settings.external.diagnostics.title", @"External audio diagnostics");
+    self.refreshSelector = @selector(refreshConsole);
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.backgroundColor = [UIColor colorWithWhite:0.055 alpha:1];
+    if (@available(iOS 15, *)) self.tableView.sectionHeaderTopPadding = 0;
+    [self refreshConsole];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    SGInsetForBars(self.tableView);
+}
+
+// One of three buckets, off the compressed message: good news, trouble, and the rest.
+static NSString *SGExternalDiagKind(NSString *text) {
+    for (NSString *word in @[@"skipped", @"failed", @"did not land", @"timed out", @"nothing",
+                             @"stayed as downloaded", @"superseded", @"did not write"])
+        if ([text rangeOfString:word].location != NSNotFound) return @"error";
+    for (NSString *word in @[@"isrc", @"ready", @"sync ", @"Cache", @"takeover", @"downloaded",
+                             @"prefetch ready", @"flac", @"resolved"])
+        if ([text rangeOfString:word].location != NSNotFound) return @"good";
+    if ([text rangeOfString:@"waits"].location != NSNotFound
+        || [text rangeOfString:@"without an isrc"].location != NSNotFound) return @"warn";
+    return @"info";
+}
+
+- (void)refreshConsole {
+    NSMutableArray<NSDictionary *> *rows = [NSMutableArray new];
+    NSArray<NSDictionary *> *recent = SGLogRecent(sgDiagCutoff);
+    for (NSDictionary *entry in [recent reverseObjectEnumerator]) {
         NSString *text = [entry[@"text"] isKindOfClass:NSString.class] ? entry[@"text"] : nil;
         if (![text hasPrefix:@"external:"] && ![text hasPrefix:@"zarz:"]
             && ![text hasPrefix:@"audio:"]) continue;
         NSTimeInterval when = [entry[@"t"] isKindOfClass:NSNumber.class]
             ? [entry[@"t"] doubleValue] : 0;
-        NSString *clock = [NSDateFormatter localizedStringFromDate:
-            [NSDate dateWithTimeIntervalSince1970:when]
-            dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle];
-        [lines addObject:[NSString stringWithFormat:@"%@  %@", clock,
-            SGExternalDiagCompact(text)]];
-        if (lines.count >= 24) break;
+        static NSDateFormatter *clock;
+        static dispatch_once_t clockOnce;
+        dispatch_once(&clockOnce, ^{
+            clock = [NSDateFormatter new];
+            clock.dateFormat = @"HH:mm:ss";
+        });
+        [rows addObject:@{
+            @"seq": entry[@"seq"] ?: @0,
+            @"when": [clock stringFromDate:[NSDate dateWithTimeIntervalSince1970:when]],
+            @"text": SGExternalDiagCompact(text) ?: @"",
+        }];
+        if (rows.count >= 150) break;
     }
-    NSString *footerText = lines.count
-        ? [NSString stringWithFormat:@"%@\n%@",
-            SGL(@"settings.external.diagnostics.log", @"Recent log"),
-            [lines componentsJoinedByString:@"\n"]]
-        : SGL(@"settings.external.diagnostics.none", @"Nothing logged yet.");
-    return [[SGModPage alloc] initWithTitle:SGL(@"settings.external.diagnostics.title",
-        @"External audio diagnostics") intro:nil sections:@[
-        SGSection(nil, @[status, sessions, cache, clear]),
-    ] footer:footerText];
+    NSString *fingerprint = [rows valueForKeyPath:@"@unionOfObjects.seq"];
+    if ([fingerprint isEqual:_rendered]) return;
+    _rendered = [fingerprint copy];
+    _rows = rows;
+    [self.tableView reloadData];
+    if (rows.count) {
+        NSIndexPath *last = [NSIndexPath indexPathForRow:((NSInteger)rows.count - 1)
+                                               inSection:1];
+        [self.tableView scrollToRowAtIndexPath:last
+            atScrollPosition:UITableViewScrollPositionBottom animated:YES];
+    }
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
+
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? 1 : (NSInteger)_rows.count;
+}
+
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
+    return section == 0 ? SGSectionGap : CGFLOAT_MIN;
+}
+
+- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
+    return section == 0 ? [UIView new] : nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    if (path.section == 0) {
+        UITableViewCell *cell = SGDequeueCell(table, @"diagClear");
+        SGFillActionCell(cell, SGL(@"settings.external.diagnostics.clear", @"Clear the log"), nil, NO);
+        return cell;
+    }
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"diagline"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                             reuseIdentifier:@"diagline"];
+    NSDictionary *entry = _rows[(NSUInteger)path.row];
+    NSString *when = [entry[@"when"] isKindOfClass:NSString.class] ? entry[@"when"] : @"";
+    NSString *text = [entry[@"text"] isKindOfClass:NSString.class] ? entry[@"text"] : @"";
+    NSString *line = [NSString stringWithFormat:@"%@  %@", when, text];
+    NSString *kind = SGExternalDiagKind(text);
+    UIColor *color = [kind isEqualToString:@"error"] ? UIColor.systemRedColor
+        : [kind isEqualToString:@"good"] ? [UIColor colorWithRed:0.45 green:0.85 blue:0.55 alpha:1]
+        : [kind isEqualToString:@"warn"] ? [UIColor colorWithRed:0.95 green:0.78 blue:0.42 alpha:1]
+        : [UIColor colorWithWhite:0.86 alpha:1];
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc]
+        initWithString:line attributes:@{NSFontAttributeName: [UIFont monospacedSystemFontOfSize:11
+            weight:UIFontWeightRegular], NSForegroundColorAttributeName: color}];
+    [attr addAttribute:NSForegroundColorAttributeName
+        value:[UIColor colorWithWhite:0.5 alpha:1]
+        range:NSMakeRange(0, 8)];
+    UIListContentConfiguration *content = [cell defaultContentConfiguration];
+    content.attributedText = attr;
+    cell.contentConfiguration = content;
+    cell.backgroundColor = [UIColor colorWithWhite:0.055 alpha:1];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    if (path.section == 0) {
+        sgDiagCutoff = SGLogLastSeq();
+        _rendered = nil;
+        [self refreshConsole];
+    }
+}
+
+@end
+
+UIViewController *SGExternalAudioDiagnosticsPage(void) {
+    return [SGExternalDiagConsolePage new];
 }
 
 UIViewController *SGExternalAudioSettingsPage(void) {

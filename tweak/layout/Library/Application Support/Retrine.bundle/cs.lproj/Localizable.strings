@@ -6441,7 +6441,6 @@ Copyright (c) GD Studio (README neuvádí rok)
 "party.waiting" = "Čekání na skladbu";
 "player.audio_quality.summary.dolby_atmos" = "Zvuk Dolby Atmos, smíchaný v prostorovém zvukovém poli.";
 "player.audio_quality.tier.dolby_atmos" = "Dolby Atmos";
-"settings.external.cache.stat" = "Mezipaměť";
 "settings.external.cellular320" = "Mobil držet na 320kbps";
 "settings.external.cellular320.subtitle" = "Se vypnutým režimem jen Wi-Fi berou stahování na mobilních datech 320 místo bezzátového.";
 "settings.external.clearcache" = "Vymazat mezipaměť";
@@ -6449,8 +6448,6 @@ Copyright (c) GD Studio (README neuvádí rok)
 "settings.external.default" = "(vestavěná)";
 "settings.external.diagnostics" = "Diagnostika";
 "settings.external.diagnostics.clear" = "Vymazat záznam";
-"settings.external.diagnostics.log" = "Nedávný záznam";
-"settings.external.diagnostics.none" = "Zatím nic nenalezeno.";
 "settings.external.diagnostics.title" = "Diagnostika externího zvuku";
 "settings.external.footer" = "Zatímco hraje píseň, Retrine si od vašeho serveru vyžádá tutéž píseň podle názvu, interpreta a ISRC a stáhne ji. Jakmile je připravena, přehrávání přejde na stažený soubor a vlastní zvuk Spotify ztiché, dokud se píseň nezmění nebo nepřeskočíte. Dolby Atmos hraje jen tehdy, když ho server pro píseň nabízí.";
 "settings.external.origin" = "Hlavička Origin";
