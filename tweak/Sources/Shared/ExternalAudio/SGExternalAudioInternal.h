@@ -30,4 +30,18 @@ void SGExternalFetchStreamExcludingSource(NSString *title, NSString *artist, NSS
                                            void (^done)(SGExternalStream *_Nullable stream,
                                                         NSString *_Nullable error));
 
+// The same chain with a track key (the Spotify track URI): the last source and quality
+// that played that track cleanly are tried first, and a source whose files failed
+// playback is cooled down behind the other one.
+void SGExternalFetchStreamForTrack(NSString *_Nullable trackKey, NSString *title,
+                                    NSString *artist, NSString *album, NSString *isrc,
+                                    NSInteger durationSeconds, NSInteger quality,
+                                    NSString *_Nullable skipSource,
+                                    void (^done)(SGExternalStream *_Nullable stream,
+                                                 NSString *_Nullable error));
+void SGExternalRememberRun(NSString *trackKey, NSString *source, NSString *quality);
+void SGExternalChainClearRunMemory(void);
+void SGExternalChainReportFailure(NSString *source);
+void SGExternalChainReportSuccess(NSString *source);
+
 NS_ASSUME_NONNULL_END

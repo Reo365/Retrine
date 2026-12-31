@@ -40,6 +40,8 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
 static const NSUInteger kSGCacheByteCap = (NSUInteger)1536 * 1024 * 1024;
 // Whether the network is not the metered kind, kept current by the path monitor.
 static BOOL sgExternalNotExpensive = YES;
+// Whether the network asks to be treated as constrained (Low Data Mode / hotspot).
+static BOOL sgExternalConstrained = NO;
 // After a manual clear the prefetch holds off for a while, so the emptied state is
 // not undone behind the listener's back the moment the next song starts.
 static NSDate *sgCacheClearGrace;
@@ -667,6 +669,9 @@ static void *kItemStatusContext = &kItemStatusContext;
     if (_prefetching || _fetching) return;
     if (!SGInt(SGKeyExternalAudioPrefetch, 1)) return;
     if (SGInt(SGKeyExternalAudioWiFiOnly, 1) && !sgExternalNotExpensive) return;
+    // Prefetch is optional traffic: skip it in Low Power Mode or on a constrained link,
+    // the current song still fetches normally.
+    if (NSProcessInfo.processInfo.lowPowerModeEnabled || sgExternalConstrained) return;
     NSDate *grace = sgCacheClearGrace;
     if (grace && [grace timeIntervalSinceDate:NSDate.date] > 0) return;   // just cleared
     SPTPlayerState *state = SGPlayerState();
@@ -690,7 +695,8 @@ static void *kItemStatusContext = &kItemStatusContext;
     SGExternalTrackMetaFetch(nextUri, ^(NSString *isrc, NSString *metaName) {
         SGExternalCoordinator *strong = weakSelf;
         if (!strong || !strong->_prefetching) return;
-        SGExternalFetchStream(nextTitle, artist, @"", isrc ?: @"", 0, SGExternalAudioPreferredQuality(),
+        SGExternalFetchStreamForTrack(nextUri, nextTitle, artist, @"", isrc ?: @"", 0,
+            SGExternalAudioPreferredQuality(), nil,
             ^(SGExternalStream *stream, NSString *error) {
                 SGExternalCoordinator *strong = weakSelf;
                 if (!strong) return;
@@ -1191,6 +1197,7 @@ static void *kItemStatusContext = &kItemStatusContext;
                 early ? @"asking for another source" : @"Spotify finishes the song");
             if (early) {
                 NSString *source = [self activeSource];
+                [self reportSourceFailureForActiveEntry];
                 [self discardCurrentCacheEntry];
                 self->_gaveUp = YES;
                 [self endTakeover];
@@ -1944,10 +1951,23 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         failure.localizedDescription ?: @"?", failure.domain ?: @"?", (long)failure.code,
         extra, failure.localizedFailureReason ?: @"-");
     NSString *source = [self activeSource];
+    [self reportSourceFailureForActiveEntry];
     [self discardCurrentCacheEntry];
     _gaveUp = YES;
     [self endTakeover];
     [self retryCurrentSongWithoutSource:source];
+}
+
+// The source of the active cache entry just produced a bad file; let the chain cool it
+// down behind the other source for the next songs.
+- (void)reportSourceFailureForActiveEntry {
+    NSString *source = nil;
+    if (_activeCacheKey.length) {
+        NSDictionary *entry = _sessionCache[_activeCacheKey];
+        if ([entry[@"source"] isKindOfClass:NSString.class]) source = entry[@"source"];
+    }
+    if (!source.length) source = [self activeSource];
+    if (source.length) SGExternalChainReportFailure(source);
 }
 
 // Which source produced the active entry: the key starts with its name.
@@ -2015,6 +2035,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
             if (!strong || !strong->_takenOver || !strong->_pendingSeek
                 || strong->_player != player) return;
             NSString *source = [strong activeSource];
+            [strong reportSourceFailureForActiveEntry];
             [strong discardCurrentCacheEntry];
             strong->_gaveUp = YES;
             [strong endTakeover];
@@ -2038,6 +2059,14 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         }
         self->_forceSync = NO;
         SGAudioQualitySetExternalTier(self->_takeoverTier);
+        NSDictionary *entry = self->_activeCacheKey.length
+            ? self->_sessionCache[self->_activeCacheKey] : nil;
+        NSString *playedSource = entry[@"source"];
+        if (playedSource.length) {
+            SGExternalChainReportSuccess(playedSource);
+            SGExternalRememberRun(self->_uri, playedSource,
+                entry[@"quality"] ?: @"");
+        }
         double trackSeconds = 0;
         SPTPlayerState *readyState = SGPlayerState();
         if (readyState && readyState.duration > 0) trackSeconds = readyState.duration;
@@ -2214,7 +2243,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         generation:(NSUInteger)generation {
     NSString *skipSource = self->_excludedSource;
     self->_excludedSource = nil;
-    SGExternalFetchStreamExcludingSource(title, artist, album ?: @"", isrc ?: @"", duration,
+    SGExternalFetchStreamForTrack(_uri, title, artist, album ?: @"", isrc ?: @"", duration,
         quality, skipSource, ^(SGExternalStream *stream, NSString *error) {
             if (![self isCurrentGeneration:generation]) return;
             if (!stream) {
@@ -2505,7 +2534,9 @@ void SGExternalAudioSelectQuality(NSInteger quality) {
     nw_path_monitor_set_update_handler(sgPathMonitor, ^(nw_path_t path) {
         BOOL ok = nw_path_get_status(path) == nw_path_status_satisfied
             && !nw_path_is_expensive(path) && !nw_path_is_constrained(path);
+        BOOL constrained = nw_path_is_constrained(path);
         dispatch_async(dispatch_get_main_queue(), ^{
+            sgExternalConstrained = constrained;
             BOOL was = sgExternalNotExpensive;
             sgExternalNotExpensive = ok;
             if (ok && !was && sg_coordinator) [sg_coordinator retryAfterNetworkChange];

@@ -12,6 +12,7 @@
 
 // The zarz hook: set by SGExternalZarz's +load, nil when the source is not linked.
 static SGZarzFetchBlock SGZarzChainFetcher;
+void SGExternalChainClearRunMemory(void);
 
 // The retired switch and priority the sources array replaced; read once for the
 // carry-over and removed when the array is written.
@@ -44,6 +45,7 @@ NSArray<NSString *> *SGExternalAudioSourcesRead(void) {
 
 void SGExternalAudioSourcesWrite(NSArray<NSString *> *keys) {
     if (!keys.count) keys = @[@"geeked"];
+    SGExternalChainClearRunMemory();
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setObject:keys forKey:SGKeyExternalAudioSources];
     // the switch and priority the array replaced
@@ -93,6 +95,7 @@ NSArray<NSString *> *SGExternalAudioLadderRead(void) {
 
 void SGExternalAudioLadderWrite(NSArray<NSString *> *keys) {
     if (!keys.count) keys = @[@"DOLBY_ATMOS", @"DOLBY_ATMOS_EAC3_HIGH", @"HI_RES_LOSSLESS", @"LOSSLESS"];
+    SGExternalChainClearRunMemory();
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setObject:keys forKey:SGKeyExternalAudioLadder];
     sgRungOverride = nil;   // an explicit order edit outranks the chip's pick
@@ -125,6 +128,118 @@ static NSArray<NSString *> *SGExternalLadder(void) {
         return [lossy arrayByAddingObjectsFromArray:rest];
     }
     return rungs;
+}
+
+// A source that handed over files AVPlayer could not play (or that ended far short of
+// the track) twice in a row is cooled down for a while: the other source answers first
+// and the failing one moves to the back of the order, without being removed. Success
+// clears the record at once. The map lives for the process; the cooldown is minutes.
+static const NSTimeInterval kSGSourceCooldown = 10 * 60;
+static NSMutableDictionary<NSString *, NSMutableDictionary *> *sgSourceHealth;
+
+static NSMutableDictionary<NSString *, NSMutableDictionary *> *SGSourceHealthMap(void) {
+    if (!sgSourceHealth) sgSourceHealth = [NSMutableDictionary new];
+    return sgSourceHealth;
+}
+
+static BOOL SGSourceIsCooling(NSString *source) {
+    NSMutableDictionary *health = SGSourceHealthMap()[source];
+    if (!health) return NO;
+    NSDate *opened = health[@"openedAt"];
+    NSDate *succeeded = health[@"succeededAt"];
+    if (![opened isKindOfClass:NSDate.class]) return NO;
+    if ([succeeded isKindOfClass:NSDate.class]
+        && [succeeded compare:opened] != NSOrderedAscending) return NO;
+    if (-[opened timeIntervalSinceNow] >= kSGSourceCooldown) {
+        [health removeObjectForKey:@"openedAt"];
+        return NO;
+    }
+    return YES;
+}
+
+void SGExternalChainReportFailure(NSString *source) {
+    if (!source.length) return;
+    NSMutableDictionary *health = SGSourceHealthMap()[source];
+    if (!health) {
+        health = [NSMutableDictionary new];
+        SGSourceHealthMap()[source] = health;
+    }
+    NSInteger failures = [health[@"failures"] integerValue] + 1;
+    health[@"failures"] = @(failures);
+    if (failures >= 2 && !SGSourceIsCooling(source)) {
+        health[@"openedAt"] = [NSDate date];
+        SGLog(@"external: %@ cooled down for %.0f min after %ld bad files",
+            source, kSGSourceCooldown / 60.0, (long)failures);
+    }
+}
+
+void SGExternalChainReportSuccess(NSString *source) {
+    if (!source.length) return;
+    NSMutableDictionary *health = SGSourceHealthMap()[source];
+    if (!health) {
+        health = [NSMutableDictionary new];
+        SGSourceHealthMap()[source] = health;
+    }
+    BOOL wasCooling = SGSourceIsCooling(source);
+    health[@"failures"] = @0;
+    health[@"succeededAt"] = [NSDate date];
+    [health removeObjectForKey:@"openedAt"];
+    if (wasCooling) SGLog(@"external: %@ is warm again", source);
+}
+
+static NSArray<NSString *> *SGExternalHealthyOrder(void) {
+    NSArray<NSString *> *order = SGExternalSourceOrder();
+    NSMutableArray<NSString *> *healthy = [NSMutableArray new];
+    NSMutableArray<NSString *> *cooling = [NSMutableArray new];
+    for (NSString *source in order) {
+        if (SGSourceIsCooling(source)) [cooling addObject:source];
+        else [healthy addObject:source];
+    }
+    [healthy addObjectsFromArray:cooling];
+    return healthy.count ? healthy : order;
+}
+
+// The last (source, quality) that played a track cleanly, kept across launches so a
+// replayed or cache-cleared song goes straight back to the run that worked instead of
+// walking the whole ladder again. Cleared whenever the listener edits sources or quality.
+#define SGKeyExternalAudioRunMemory @"spotifyglass.externalAudio.runMemory"
+static const NSUInteger kSGRunMemoryCap = 500;
+static NSMutableDictionary *sgRunMemory;
+
+static NSMutableDictionary *SGRunMemoryMap(void) {
+    if (sgRunMemory) return sgRunMemory;
+    id stored = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyExternalAudioRunMemory];
+    sgRunMemory = [stored isKindOfClass:NSDictionary.class] ? [stored mutableCopy]
+        : [NSMutableDictionary new];
+    return sgRunMemory;
+}
+
+void SGExternalChainClearRunMemory(void) {
+    sgRunMemory = nil;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyExternalAudioRunMemory];
+}
+
+void SGExternalRememberRun(NSString *trackKey, NSString *source, NSString *quality) {
+    if (!trackKey.length || !source.length) return;
+    NSMutableDictionary *map = SGRunMemoryMap();
+    map[trackKey] = @{ @"source": source,
+                       @"quality": quality.length ? quality : @"",
+                       @"at": [NSDate date] };
+    if (map.count > kSGRunMemoryCap) {
+        NSString *oldestKey = nil;
+        NSDate *oldestDate = nil;
+        for (NSString *key in map) {
+            NSDictionary *entry = map[key];
+            NSDate *at = [entry isKindOfClass:NSDictionary.class]
+                && [entry[@"at"] isKindOfClass:NSDate.class] ? entry[@"at"] : nil;
+            if (!oldestKey || !at || (oldestDate && [at compare:oldestDate] == NSOrderedAscending)) {
+                oldestKey = key;
+                oldestDate = at;
+            }
+        }
+        if (oldestKey) [map removeObjectForKey:oldestKey];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:[map copy] forKey:SGKeyExternalAudioRunMemory];
 }
 
 static void SGExternalChainRun(NSArray<NSString *> *order, NSUInteger orderIndex,
@@ -177,25 +292,57 @@ static void SGExternalChainRun(NSArray<NSString *> *order, NSUInteger orderIndex
     SGExternalGeekedFetchTier(request, tier, next);
 }
 
-void SGExternalFetchStreamExcludingSource(NSString *title, NSString *artist, NSString *album,
-                                           NSString *isrc, NSInteger durationSeconds,
-                                           NSInteger quality, NSString *skipSource,
-                                           void (^done)(SGExternalStream *_Nullable stream,
-                                                        NSString *_Nullable error)) {
-    NSArray<NSString *> *order = SGExternalSourceOrder();
+void SGExternalFetchStreamForTrack(NSString *trackKey, NSString *title, NSString *artist,
+                                    NSString *album, NSString *isrc, NSInteger durationSeconds,
+                                    NSInteger quality, NSString *skipSource,
+                                    void (^done)(SGExternalStream *_Nullable stream,
+                                                 NSString *_Nullable error)) {
+    NSArray<NSString *> *order = SGExternalHealthyOrder();
     if (skipSource.length && order.count > 1) {
         NSMutableArray<NSString *> *filtered = [order mutableCopy];
         [filtered removeObject:skipSource];
         if (filtered.count) order = filtered;
     }
-    SGExternalChainRun(order, 0, SGExternalLadder(), 0, title, artist, album, isrc,
+    NSArray<NSString *> *ladder = SGExternalLadder();
+    if (trackKey.length) {
+        NSDictionary *memory = SGRunMemoryMap()[trackKey];
+        if ([memory isKindOfClass:NSDictionary.class]) {
+            NSString *source = [memory[@"source"] isKindOfClass:NSString.class]
+                ? memory[@"source"] : nil;
+            NSString *rung = [memory[@"quality"] isKindOfClass:NSString.class]
+                ? memory[@"quality"] : nil;
+            if (source.length && order.count > 1 && [order containsObject:source]) {
+                NSMutableArray<NSString *> *reordered = [order mutableCopy];
+                [reordered removeObject:source];
+                [reordered insertObject:source atIndex:0];
+                order = reordered;
+            }
+            // An explicit quality edit or the chip's transient pick outranks the memory.
+            if (!sgRungOverride && rung.length && [ladder containsObject:rung]) {
+                NSMutableArray<NSString *> *reordered = [ladder mutableCopy];
+                [reordered removeObject:rung];
+                [reordered insertObject:rung atIndex:0];
+                ladder = reordered;
+            }
+        }
+    }
+    SGExternalChainRun(order, 0, ladder, 0, title, artist, album, isrc,
         durationSeconds, [NSMutableDictionary new], done);
+}
+
+void SGExternalFetchStreamExcludingSource(NSString *title, NSString *artist, NSString *album,
+                                           NSString *isrc, NSInteger durationSeconds,
+                                           NSInteger quality, NSString *skipSource,
+                                           void (^done)(SGExternalStream *_Nullable stream,
+                                                        NSString *_Nullable error)) {
+    SGExternalFetchStreamForTrack(nil, title, artist, album, isrc, durationSeconds, quality,
+        skipSource, done);
 }
 
 void SGExternalFetchStream(NSString *title, NSString *artist, NSString *album, NSString *isrc,
                            NSInteger durationSeconds, NSInteger quality,
                            void (^done)(SGExternalStream *_Nullable stream,
                                         NSString *_Nullable error)) {
-    SGExternalFetchStreamExcludingSource(title, artist, album, isrc, durationSeconds, quality,
+    SGExternalFetchStreamForTrack(nil, title, artist, album, isrc, durationSeconds, quality,
         nil, done);
 }
