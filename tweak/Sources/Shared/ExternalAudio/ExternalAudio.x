@@ -784,6 +784,34 @@ static void *kItemStatusContext = &kItemStatusContext;
     [[[self downloadSessionForStream:stream] downloadTaskWithURL:stream.url
         completionHandler:^(NSURL *location, NSURLResponse *response, NSError *err) {
             NSInteger status = ((NSHTTPURLResponse *)response).statusCode ?: -1;
+            // The download task's temporary file at `location` is only valid for the
+            // duration of this callback. Move and inspect it synchronously here instead
+            // of deferring to the main queue, where the system may already have deleted
+            // it — that race made every prefetch download fail to land in the cache.
+            NSURL *playable = nil;
+            NSError *moveError = nil;
+            if ((status == 200 || status == 206) && location) {
+                [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+                if ([NSFileManager.defaultManager moveItemAtURL:location toURL:file error:&moveError])
+                    playable = file;
+                else {
+                    NSError *copyError = nil;
+                    if ([NSFileManager.defaultManager copyItemAtURL:location toURL:file
+                                                              error:&copyError])
+                        playable = file;
+                    else
+                        SGLog(@"external: prefetch did not land (%@ / %@)",
+                            moveError.localizedDescription ?: @"?",
+                            copyError.localizedDescription ?: @"?");
+                }
+                if (playable)
+                    playable = SGExternalFlacRenamed(SGExternalFlacNormalized(stream, playable));
+                if (!playable || !SGExternalFilePlayable(playable)) {
+                    SGLog(@"external: prefetch file was not playable audio");
+                    if (playable) [NSFileManager.defaultManager removeItemAtURL:playable error:nil];
+                    playable = nil;
+                }
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 SGExternalCoordinator *strong = weakSelf;
                 if (!strong) return;
@@ -794,28 +822,7 @@ static void *kItemStatusContext = &kItemStatusContext;
                     [strong handOverFromPrefetch:nextUri];
                     return;
                 }
-                NSURL *playable = nil;
-                NSError *error = nil;
-                // the tmp download may have already been consumed by an earlier handover:
-                // clear the way, move, and fall back to a copy before giving up
-                [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-                if ([NSFileManager.defaultManager moveItemAtURL:location toURL:file error:&error])
-                    playable = file;
-                else {
-                    NSError *copyError = nil;
-                    if ([NSFileManager.defaultManager copyItemAtURL:location toURL:file
-                                                              error:&copyError])
-                        playable = file;
-                    else
-                        SGLog(@"external: prefetch did not land (%@ / %@)",
-                            error.localizedDescription ?: @"?",
-                            copyError.localizedDescription ?: @"?");
-                }
-                if (playable)
-                    playable = SGExternalFlacRenamed(SGExternalFlacNormalized(stream, playable));
-                if (!playable || !SGExternalFilePlayable(playable)) {
-                    SGLog(@"external: prefetch file was not playable audio");
-                    if (playable) [NSFileManager.defaultManager removeItemAtURL:playable error:nil];
+                if (!playable) {
                     strong->_prefetching = NO;
                     strong->_prefetchUri = nil;
                     [strong handOverFromPrefetch:nextUri];
