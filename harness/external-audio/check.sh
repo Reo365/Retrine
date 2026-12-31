@@ -11,6 +11,11 @@ xcrun clang -fobjc-arc -I"$ROOT/tweak/Sources" "$HERE/decrypt.m" \
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -DSG_DRIVER=0 \
+    -I"$ROOT/tweak/Sources" "$HERE/pcm.m" \
+    "$ROOT/tweak/Sources/Shared/ExternalAudio/SGExternalPCM.m" \
+    -framework Foundation -framework UIKit -framework AudioToolbox -o "$OUT/pcm"
+xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
+    -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -DSG_DRIVER=0 \
     -I"$ROOT/tweak/Sources" "$HERE/quality.m" \
     "$ROOT/tweak/Sources/Shared/ExternalAudio/SGExternalChain.m" \
     "$ROOT/tweak/Sources/Shared/ExternalAudio/SGExternalGeeked.m" \
@@ -26,4 +31,5 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     "$ROOT/tweak/Sources/Shared/ExternalAudio/SGExternalZarz.m" \
     -framework Foundation -framework UIKit -framework Security -o "$OUT/zarz"
 "$OUT/zarz"
+"$OUT/pcm"
 "$OUT/quality"

@@ -3,14 +3,17 @@
 // file while Spotify's own output is muted, mirroring Spotify's position, pauses and
 // seeks until the song changes. The handover lines the playing file up with Spotify's
 // clock while silent, then crossfades the two aligned copies; handing back crossfades the
-// other way. Anything that changes the sound (Sing, Lossless, a speed other than 1x)
-// hands the sound back to Spotify instead.
+// other way. When the file decodes to stereo PCM, it instead replaces Spotify's source
+// inside Spotify's own render chain, so Sing, speed and pitch, effects, haptics and the
+// visualizer see it as Spotify's sound. Multichannel or unreadable files and Lossless keep
+// the muted-Spotify AVPlayer fallback, where Sing/speed hand the sound back to Spotify.
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Player/AudioQuality.h"
 #import "Shared/Sing/Sing.h"
 #import "Shared/Lossless/SGLossless.h"
+#import "SGExternalPCM.h"
 #import <AVFoundation/AVFoundation.h>
 #import "ExternalAudio.h"
 #import "SGExternalAudioInternal.h"
@@ -184,6 +187,14 @@ static NSInteger SGExternalMenuQualityForTier(SGAudioTier tier) {
 
 @interface SGExternalCoordinator : NSObject <SGPlayerStateObserver>
 - (void)seekCommand;
+- (void)stopPCMSource;
+- (void)ensurePCMSource;
+- (void)startPCMHandoffToPlayer:(AVPlayer *)player;
+- (double)pcmTargetForPosition:(double)position;
+- (void)seekPCMToTrackPosition:(double)position;
+- (void)pcmSourceFailed:(NSString *)reason;
+- (void)observePCMPosition:(double)position state:(SPTPlayerState *)state;
+- (void)reportActivePlaybackSuccess;
 - (BOOL)isPlayingExternally;
 - (NSInteger)playingQuality;
 - (void)selectQuality:(NSInteger)quality;
@@ -408,6 +419,18 @@ static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *
     BOOL _transportPaused;
     BOOL _transportScheduled;
     BOOL _spotifyLowered;
+    BOOL _pcmMode;               // the file replaces Spotify's mixer output inside the chain
+    BOOL _pcmCapable;            // the active file can decode to stereo PCM for the chain
+    double _pcmRate;             // the client rate the PCM source was built for
+    CFAbsoluteTime _pcmRetryAt;  // throttle for restarting the PCM source after a route change
+    CFAbsoluteTime _pcmSeekGuardUntil; // ignore inferred position jumps just after a seek
+    double _pcmLastPosition;     // last reported Spotify position for inferred-jump detection
+    CFAbsoluteTime _pcmLastReportAt;
+    double _pcmLastSpeed;
+    BOOL _pcmLastPaused;
+    BOOL _pcmHavePosition;
+    BOOL _successReported;      // the active entry was reported clean to the chain
+    int _pcmDriftStrikes;       // consecutive sync checks the PCM source sat off target
     BOOL _fileIsFlac;            // a native FLAC file: the pipeline holds one more frame
     NSInteger _flacRate;         // the file's own STREAMINFO rate, for the status row
     double _flacSeconds;         // the file's own sample count over its rate
@@ -978,7 +1001,7 @@ static void *kItemStatusContext = &kItemStatusContext;
 // envelope only re-arms when the stored bits change); a lifted gain comes back down
 // within one sync tick.
 - (void)reassertSpotifyMute {
-    if (!_spotifyLowered || !_takenOver) return;
+    if (!_spotifyLowered || !_takenOver || _pcmMode) return;
     SGPlayerSetGainRamp(0, kSGPauseFade);
 }
 
@@ -992,6 +1015,10 @@ static void *kItemStatusContext = &kItemStatusContext;
             return;
         }
         if (strong->_forceSync || strong->_fadeTimer || strong->_handoffTimer) return;
+        if (strong->_pcmMode) {
+            [strong ensurePCMSource];
+            return;
+        }
         [strong reassertSpotifyMute];
         [strong syncTakenOverPlayerForce:NO];
     }];
@@ -1016,6 +1043,14 @@ static void *kItemStatusContext = &kItemStatusContext;
     [self advanceGeneration];
     _playbackGeneration++;
     [self cancelHandoff];
+    [self stopPCMSource];
+    _pcmCapable = NO;
+    _pcmRate = 0;
+    _pcmRetryAt = 0;
+    _pcmSeekGuardUntil = 0;
+    _pcmHavePosition = NO;
+    _successReported = NO;
+    _pcmDriftStrikes = 0;
     [self stopSyncTimer];
     [_forceSyncTimer invalidate];
     _forceSyncTimer = nil;
@@ -1105,6 +1140,14 @@ static void *kItemStatusContext = &kItemStatusContext;
 - (void)takeOverMedia:(NSURL *)media codec:(NSString *)codec tier:(SGAudioTier)tier
               cacheKey:(NSString *)cacheKey {
     [self cancelHandoff];
+    [self stopPCMSource];
+    _pcmCapable = NO;
+    _pcmRate = 0;
+    _pcmRetryAt = 0;
+    _pcmSeekGuardUntil = 0;
+    _pcmHavePosition = NO;
+    _successReported = NO;
+    _pcmDriftStrikes = 0;
     if (_swapTimer) {
         [_swapTimer invalidate];
         _swapTimer = nil;
@@ -1245,7 +1288,16 @@ static void *kItemStatusContext = &kItemStatusContext;
     }
     AVPlayer *outgoing = _player;
     NSString *uri = [_uri copy];
+    BOOL wasPCM = _pcmMode;
     [self cancelHandoff];
+    [self stopPCMSource];
+    _pcmCapable = NO;
+    _pcmRate = 0;
+    _pcmRetryAt = 0;
+    _pcmSeekGuardUntil = 0;
+    _pcmHavePosition = NO;
+    _successReported = NO;
+    _pcmDriftStrikes = 0;
     _swapping = YES;
     _fetching = NO;
     NSUInteger swapGeneration = [self advanceGeneration];
@@ -1313,7 +1365,7 @@ static void *kItemStatusContext = &kItemStatusContext;
         }
         [strong takeOverMedia:media codec:codec tier:tier cacheKey:cacheKey];
     };
-    if (outgoing.rate != 0) {
+    if (outgoing.rate != 0 && !wasPCM) {
         float from = outgoing.volume;
         CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
         NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 / 120.0 repeats:YES block:^(NSTimer *t) {
@@ -1398,10 +1450,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     BOOL enabled = SGHidden(SGKeyExternalAudio);
     NSString *uri = SGURIString(state.track.URI);
     if (!enabled || !uri.length || ![uri isEqualToString:_uri]) return;
-    double playbackSpeed = state.playbackSpeed;
-    BOOL speedChanged = isfinite(playbackSpeed) && fabs(playbackSpeed) > 0.001
-        && fabs(playbackSpeed - 1) > 0.001;
-    if (speedChanged || SGSingChangesSound() || SGFlag(SGKeyLossless, NO)) return;
+    if (SGFlag(SGKeyLossless, NO)) return;
     if (!_takenOver && !_fetching && !_swapping && !_player) {
         _gaveUp = NO;
         if (state.isPlaying && !state.isPaused) [self startPlaybackForState:state attempt:0];
@@ -1538,6 +1587,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         // the sound back to Spotify if it never arrives.
         if (!SGPlayerPitchAvailable()) return;
         strong->_spotifyLowered = YES;
+        [strong reportActivePlaybackSuccess];
         SGExternalAudioSetStatus(@"AVPlayer: started external playback");
         SGLog(@"external: handover lined up at %.0f ms drift", drift * 1000.0);
         [strong fadeSpotifyGainTo:0 duration:kSGHandoffCrossfade];
@@ -1547,8 +1597,246 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
 
+- (void)stopPCMSource {
+    if (_pcmMode || SGExternalPCMActive()) {
+        SGExternalPCMStop();
+        SGLog(@"external: PCM source stopped");
+    }
+    _pcmMode = NO;
+    _pcmRate = 0;
+}
+
+// The file's chain position for a reported Spotify position. The chain path does not
+// carry AVPlayer's FLAC pipeline skew, so FLAC uses the same modest lead as every format.
+- (double)pcmTargetForPosition:(double)position {
+    if (!isfinite(position)) return NAN;
+    double ceiling = _fileDuration > 0 ? MAX(_fileDuration - 0.3, 0) : INFINITY;
+    return MIN(MAX(position + kSGPlayLead, 0), ceiling);
+}
+
+// Moves the PCM source to a track position (seek, repeat/restart, or inferred jump).
+- (void)seekPCMToTrackPosition:(double)position {
+    if (!_pcmMode || !isfinite(position)) return;
+    double target = [self pcmTargetForPosition:position];
+    if (!isfinite(target)) return;
+    SGExternalPCMSeekTo(target);
+    _pcmSeekGuardUntil = CFAbsoluteTimeGetCurrent() + 0.5;
+    _pcmHavePosition = NO;
+    _pcmDriftStrikes = 0;
+    SGLog(@"external: PCM seek to %.2f s", target);
+}
+
+// A file the PCM decoder could not finish is replaced like an AVPlayer item failure: drop
+// the cache entry, cool its source down, and ask again for another source up to twice.
+- (void)pcmSourceFailed:(NSString *)reason {
+    if (!_takenOver || !_pcmMode) return;
+    NSString *source = [self activeSource];
+    [self reportSourceFailureForActiveEntry];
+    [self discardCurrentCacheEntry];
+    SGLog(@"external: PCM source failed (%@); asking for another source", reason ?: @"?");
+    SGExternalAudioSetStatus([NSString stringWithFormat:@"External: %@", reason ?: @"audio failed"]);
+    _gaveUp = YES;
+    [self endTakeover];
+    if (![self retryCurrentSongWithoutSource:source])
+        SGLog(@"external: the failed file was not replaced; Spotify continues");
+}
+
+// Associates each report with a running baseline so an uncommanded jump (a remote seek, a
+// repeat wrap) seeks the PCM source too. Explicit seek commands are handled separately.
+- (void)observePCMPosition:(double)position state:(SPTPlayerState *)state {
+    if (!_pcmMode || !isfinite(position)) return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    double speed = state.playbackSpeed;
+    if (!isfinite(speed) || speed <= 0) speed = 1;
+    BOOL paused = state.isPaused || !state.isPlaying;
+    if (now >= _pcmSeekGuardUntil && _pcmHavePosition && !_forceSync && !_handoffTimer) {
+        double expected = _pcmLastPaused ? _pcmLastPosition
+            : _pcmLastPosition + (now - _pcmLastReportAt) * _pcmLastSpeed;
+        double jump = position - expected;
+        if (fabs(jump) > 1.0) {
+            SGLog(@"external: PCM follows a reported jump of %+.2f s to %.2f s", jump, position);
+            [self seekPCMToTrackPosition:position];
+        }
+    }
+    _pcmLastPosition = position;
+    _pcmLastReportAt = now;
+    _pcmLastPaused = paused;
+    _pcmLastSpeed = speed;
+    _pcmHavePosition = YES;
+}
+
+// Keeps the PCM source alive across an output route change (its rate changed, or the
+// output was rebuilt): without it the selector would stop matching and the hidden
+// AVPlayer would leave the listener with Spotify's own sound or silence.
+- (void)ensurePCMSource {
+    if (!_pcmMode || _handoffTimer || !_takeoverFile) return;
+    if (SGExternalPCMFailed()) {
+        [self pcmSourceFailed:@"the decoder failed"];
+        return;
+    }
+    if (SGExternalPCMEndedEarly()) {
+        [self pcmSourceFailed:@"the file ended early"];
+        return;
+    }
+    if (!SGPlayerSpeedAllowed()) return;
+    AudioStreamBasicDescription format = {0};
+    if (!SGPlayerMusicClientFormat(&format)) return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (SGExternalPCMActive() && fabs(format.mSampleRate - _pcmRate) <= 0.5) {
+        // A large persistent offset is corrected by seeking the file; Sing's read-ahead
+        // makes the rendered file position lead the reported clock, so that case is left
+        // to the ring and the seek paths.
+        SPTPlayerState *live = SGPlayerState();
+        double reported = [self mirrorTarget];
+        double rendered = SGExternalPCMPosition();
+        double expected = [self pcmTargetForPosition:reported];
+        if (live && live.isPlaying && !live.isPaused && !SGSingChangesSound()
+            && now >= _pcmSeekGuardUntil && isfinite(rendered) && isfinite(expected)) {
+            double drift = rendered - expected;
+            if (fabs(drift) > 0.4) {
+                if (++_pcmDriftStrikes >= 2) {
+                    SGLog(@"external: PCM source drifted %+.0f ms (%.2f s vs %.2f s); re-aligning",
+                        drift * 1000.0, rendered, expected);
+                    [self seekPCMToTrackPosition:reported];
+                }
+            } else {
+                _pcmDriftStrikes = 0;
+            }
+        } else {
+            _pcmDriftStrikes = 0;
+        }
+        return;
+    }
+    if (now < _pcmRetryAt) return;
+    _pcmRetryAt = now + 1.0;
+    double position = [self mirrorTarget];
+    double target = [self pcmTargetForPosition:position];
+    if (!isfinite(target)) return;
+    SGLog(@"external: PCM output changed (%.0f Hz -> %.0f Hz); restarting at %.2f s",
+        _pcmRate, format.mSampleRate, target);
+    SGExternalPCMStop();
+    NSString *error = nil;
+    if (SGExternalPCMStart(_takeoverFile, target, format.mSampleRate, _fileDuration, &error)) {
+        _pcmRate = format.mSampleRate;
+        _pcmRetryAt = 0;
+        _pcmSeekGuardUntil = CFAbsoluteTimeGetCurrent() + 0.5;
+        _pcmHavePosition = NO;
+        _pcmDriftStrikes = 0;
+    } else {
+        SGLog(@"external: PCM restart failed (%@); Spotify plays until it recovers", error ?: @"?");
+    }
+}
+
+// Waits for Spotify's output to be wired into the chain, then replaces the mixer source
+// with the external file. The hidden AVPlayer keeps its old role as a duration/end marker
+// only; its volume stays zero so nothing is heard twice.
+- (void)startPCMHandoffToPlayer:(AVPlayer *)player {
+    [self cancelHandoff];
+    player.volume = 0;
+    SGExternalAudioSetStatus(@"External: preparing chain playback");
+    CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 6.0;
+    __weak typeof(self) weakSelf = self;
+    _handoffTimer = [NSTimer timerWithTimeInterval:0.04 repeats:YES block:^(NSTimer *timer) {
+        SGExternalCoordinator *strong = weakSelf;
+        if (!strong || strong->_handoffTimer != timer) {
+            [timer invalidate];
+            return;
+        }
+        if (!strong->_takenOver || strong->_player != player) {
+            [timer invalidate];
+            strong->_handoffTimer = nil;
+            return;
+        }
+        if (CFAbsoluteTimeGetCurrent() > deadline) {
+            [timer invalidate];
+            strong->_handoffTimer = nil;
+            SPTPlayerState *nowState = SGPlayerState();
+            BOOL modified = SGSingChangesSound();
+            double nowSpeed = nowState ? nowState.playbackSpeed : 1;
+            if (isfinite(nowSpeed) && fabs(nowSpeed) > 0.001 && fabs(nowSpeed - 1) > 0.001)
+                modified = YES;
+            if (!modified && nowState && nowState.isPlaying && !nowState.isPaused) {
+                SGLog(@"external: PCM output never became reachable; using the AVPlayer fallback");
+                strong->_pcmCapable = NO;
+                [strong startHandoffToPlayer:player];
+                return;
+            }
+            SGLog(@"external: PCM output never became reachable; Spotify continues");
+            SGExternalAudioSetStatus(@"External: output not reachable; Spotify continues");
+            strong->_gaveUp = YES;
+            [strong endTakeoverQuick:NO];
+            return;
+        }
+        if (!SGPlayerSpeedAllowed() || !SGPlayerPitchAvailable()) return;
+        SPTPlayerState *state = SGPlayerState();
+        if (!state || state.isPaused || !state.isPlaying) return;
+        AudioStreamBasicDescription format = {0};
+        if (!SGPlayerMusicClientFormat(&format) || format.mFormatID != kAudioFormatLinearPCM
+            || format.mChannelsPerFrame != 2 || format.mBitsPerChannel != 32
+            || !isfinite(format.mSampleRate)) return;
+        double pos = [strong mirrorTarget];
+        if (!isfinite(pos)) return;
+        double target = [strong pcmTargetForPosition:pos];
+        if (!isfinite(target)) return;
+        NSString *error = nil;
+        if (!SGExternalPCMStart(strong->_takeoverFile, target, format.mSampleRate,
+                                strong->_fileDuration, &error)) {
+            [timer invalidate];
+            strong->_handoffTimer = nil;
+            BOOL modified = SGSingChangesSound();
+            double speed = state.playbackSpeed;
+            if (isfinite(speed) && fabs(speed) > 0.001 && fabs(speed - 1) > 0.001) modified = YES;
+            if (!modified) {
+                SGLog(@"external: PCM source could not start (%@); using the AVPlayer fallback",
+                    error ?: @"?");
+                strong->_pcmCapable = NO;
+                [strong startHandoffToPlayer:player];
+                return;
+            }
+            SGLog(@"external: PCM source could not start (%@); Spotify continues", error ?: @"?");
+            SGExternalAudioSetStatus(@"External: chain playback unavailable");
+            strong->_gaveUp = YES;
+            [strong endTakeoverQuick:NO];
+            return;
+        }
+        [timer invalidate];
+        strong->_handoffTimer = nil;
+        strong->_pcmMode = YES;
+        strong->_pcmRate = format.mSampleRate;
+        strong->_spotifyLowered = NO;
+        strong->_pcmSeekGuardUntil = CFAbsoluteTimeGetCurrent() + 0.5;
+        strong->_pcmHavePosition = NO;
+        strong->_pcmDriftStrikes = 0;
+        [strong reportActivePlaybackSuccess];
+        if (strong->_spotifyGain != 1.0f) [strong fadeSpotifyGainTo:1 duration:kSGHandoffFade];
+        [player play];
+        SGExternalAudioSetStatus(@"External: chain playback started");
+        SGLog(@"external: PCM handoff at %.2f s (%.0f Hz); Sing, speed and effects see the file",
+            target, format.mSampleRate);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_handoffTimer forMode:NSRunLoopCommonModes];
+}
+
 - (void)playTakenOverPlayer:(AVPlayer *)player {
     if (!_takenOver || _player != player) return;
+    if (_pcmMode) {
+        [self cancelHandoff];
+        player.volume = 0;
+        if (!SGExternalPCMActive() && _pcmCapable) {
+            [self startPCMHandoffToPlayer:player];
+            return;
+        }
+        double position = [self mirrorTarget];
+        if (isfinite(position) && SGExternalPCMActive())
+            [self seekPCMToTrackPosition:position];
+        if (player.rate == 0) [player play];
+        SGExternalAudioSetStatus(@"External: chain playback started");
+        return;
+    }
+    if (_pcmCapable) {
+        [self startPCMHandoffToPlayer:player];
+        return;
+    }
     if (!_spotifyLowered) {
         [self startHandoffToPlayer:player];
         return;
@@ -1566,7 +1854,8 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     double current = CMTimeGetSeconds(player.currentTime);
     if (!isfinite(target)) target = isfinite(current) ? current : 0;
     double ceiling = _fileDuration > 0 ? MAX(_fileDuration - 0.3, 0) : INFINITY;
-    target = MIN(MAX(target + [self playLead], 0), ceiling);
+    if (_pcmCapable) target = [self pcmTargetForPosition:target];
+    else target = MIN(MAX(target + [self playLead], 0), ceiling);
     if (isfinite(current) && fabs(target - current) <= kSGSyncReadyTolerance) {
         completion(YES);
         return;
@@ -1588,15 +1877,19 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
 
 - (void)seekPausedPlayerToTarget {
     if (!_takenOver || !_player || _pendingSeek || _seekInFlight || _syncSeeking) return;
-    double target = [self mirrorTarget];
+    double reported = [self mirrorTarget];
     double current = CMTimeGetSeconds(_player.currentTime);
-    if (!isfinite(target) || !isfinite(current)) return;
+    if (!isfinite(reported) || !isfinite(current)) return;
     if (_fileDuration <= 0) {
         double duration = CMTimeGetSeconds(_player.currentItem.duration);
         if (isfinite(duration) && duration > 0) _fileDuration = duration;
     }
+    if (_pcmMode) {
+        [self seekPCMToTrackPosition:reported];
+        return;
+    }
     double ceiling = _fileDuration > 0 ? MAX(_fileDuration - 0.3, 0) : INFINITY;
-    target = MIN(MAX(target + [self playLead], 0), ceiling);
+    double target = MIN(MAX(reported + [self playLead], 0), ceiling);
     if (fabs(target - current) <= kSGSyncForcedTolerance) return;
     _syncSeeking = YES;
     AVPlayer *player = _player;
@@ -1624,6 +1917,10 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
 // instead of leaving it in the mirror's dead zone for the rest of the song.
 - (void)syncTakenOverPlayerForce:(BOOL)force attempts:(int)attempts {
     if (!_takenOver || !_player) return;
+    if (_pcmMode) {
+        if (force) _forceSync = NO;
+        return;
+    }
     if (_handoffTimer) {
         if (force) _forceSync = NO;
         return;
@@ -1806,6 +2103,10 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
             });
         return;
     }
+    if (_pcmMode) {
+        [self playTakenOverPlayer:player];
+        return;
+    }
     [self positionReadyItem:player attempts:0 completion:^(BOOL ok) {
         if (!self->_takenOver || self->_player != player
             || self->_playbackGeneration != playbackGeneration) return;
@@ -1821,6 +2122,42 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     if (!live) return;
     NSString *uri = SGURIString(live.track.URI);
     if (!uri.length || ![uri isEqualToString:_uri]) return;
+    if (_pcmMode) {
+        if (!paused && _handoffTimer) return;
+        [self cancelHandoff];
+        AVPlayer *player = _player;
+        player.volume = 0;
+        if (paused) {
+            if (player.rate != 0) [player pause];
+            _playbackGeneration++;
+            if (_forceSync) {
+                _forceSync = NO;
+                [_forceSyncTimer invalidate];
+                _forceSyncTimer = nil;
+                [self seekPausedPlayerToTarget];
+            }
+        } else {
+            BOOL needSync = NO;
+            if (_forceSync) {
+                _forceSync = NO;
+                [_forceSyncTimer invalidate];
+                _forceSyncTimer = nil;
+                needSync = YES;
+            }
+            if (!SGExternalPCMActive() && _pcmCapable) {
+                [self playTakenOverPlayer:player];
+                return;
+            }
+            if (needSync) {
+                double position = [self mirrorTarget];
+                if (isfinite(position) && SGExternalPCMActive())
+                    [self seekPCMToTrackPosition:position];
+            }
+            if (player.rate == 0) [player play];
+            SGExternalAudioSetStatus(@"External: chain playback started");
+        }
+        return;
+    }
     if (paused) {
         if (!live.isPaused) return;
         [self cancelHandoff];
@@ -1843,6 +2180,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         }
     } else {
         if (live.isPaused || !live.isPlaying) return;
+        if (_handoffTimer) return;
         if (_player.rate == 0 || (_fadeTimer && _fadeTarget == 0)) {
             NSUInteger playbackGeneration = ++_playbackGeneration;
             _syncSampleAt = 0;
@@ -1906,6 +2244,14 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         return;
     }
     _lastForcedSeekAt = now;
+    if (_pcmMode) {
+        SPTPlayerState *pcmState = SGPlayerState();
+        double target = [self mirrorTarget];
+        if (pcmState && isfinite(target) && (pcmState.isPlaying || pcmState.isPaused))
+            [self seekPCMToTrackPosition:target];
+        _forceSync = NO;
+        return;
+    }
     [self scrubRealign];
 }
 
@@ -1958,6 +2304,18 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     [self retryCurrentSongWithoutSource:source];
 }
 
+// A file that actually reached the listener clears its source's cooldown and is the one
+// a replay tries first. Reported once per entry, after the handover really happened.
+- (void)reportActivePlaybackSuccess {
+    if (_successReported) return;
+    NSDictionary *entry = _activeCacheKey.length ? _sessionCache[_activeCacheKey] : nil;
+    NSString *playedSource = entry[@"source"];
+    if (!playedSource.length) return;
+    _successReported = YES;
+    SGExternalChainReportSuccess(playedSource);
+    SGExternalRememberRun(_uri, playedSource, entry[@"quality"] ?: @"");
+}
+
 // The source of the active cache entry just produced a bad file; let the chain cool it
 // down behind the other source for the next songs.
 - (void)reportSourceFailureForActiveEntry {
@@ -1985,14 +2343,12 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     if (!state || state.isPaused || !state.isPlaying) return NO;
     if (![SGURIString(state.track.URI) isEqualToString:_uri]) return NO;
     if (!SGHidden(SGKeyExternalAudio)) return NO;
-    double playbackSpeed = state.playbackSpeed;
-    if ((isfinite(playbackSpeed) && fabs(playbackSpeed) > 0.001 && fabs(playbackSpeed - 1) > 0.001)
-        || SGSingChangesSound() || SGFlag(SGKeyLossless, NO)) return NO;
+    if (SGFlag(SGKeyLossless, NO)) return NO;
     _playbackFailures++;
     _excludedSource = source.length ? [source copy] : nil;
     _gaveUp = NO;
     SGExternalAudioSetStatus([NSString stringWithFormat:
-        @"AVPlayer: retrying without %@", source ?: @"the failed source"]);
+        @"External: retrying without %@", source ?: @"the failed source"]);
     SGLog(@"external: retrying the song without %@ (attempt %ld)",
         source ?: @"?", (long)_playbackFailures);
     [self fetchAndTakeOver:state attempt:(int)_playbackFailures];
@@ -2044,6 +2400,31 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         });
         return;
     }
+    // The chain path needs a stereo file ExtAudioFile can decode at Spotify's client
+    // rate; otherwise the old muted-Spotify AVPlayer handoff stays the fallback.
+    NSString *pcmReason = nil;
+    _pcmCapable = _takeoverFile ? SGExternalPCMCanPlay(_takeoverFile, &pcmReason) : NO;
+    double readySpeed = lengthState ? lengthState.playbackSpeed : 1;
+    BOOL readySpeedChanged = isfinite(readySpeed) && fabs(readySpeed) > 0.001
+        && fabs(readySpeed - 1) > 0.001;
+    BOOL readySingChanged = SGSingChangesSound();
+    if ((readySpeedChanged || readySingChanged) && !_pcmCapable) {
+        SGLog(@"external: %@ changed the sound and the file is not PCM-chain capable (%@); Spotify continues",
+            readySpeedChanged ? @"speed" : @"Sing", pcmReason ?: @"?");
+        SGExternalAudioSetStatus(readySpeedChanged
+            ? @"External audio: disabled while playback speed is changed"
+            : @"External audio: disabled while Sing changes audio");
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGExternalCoordinator *strong = weakSelf;
+            if (!strong || !strong->_takenOver || strong->_player != player) return;
+            strong->_gaveUp = YES;
+            [strong endTakeover];
+        });
+        return;
+    }
+    if (!_pcmCapable)
+        SGLog(@"external: PCM chain unsupported (%@); using the AVPlayer fallback", pcmReason ?: @"?");
     _seekInFlight = YES;
     [self positionReadyItem:player attempts:0 completion:^(BOOL ok) {
         if (!self->_takenOver || self->_player != player) return;
@@ -2059,19 +2440,14 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         }
         self->_forceSync = NO;
         SGAudioQualitySetExternalTier(self->_takeoverTier);
-        NSDictionary *entry = self->_activeCacheKey.length
-            ? self->_sessionCache[self->_activeCacheKey] : nil;
-        NSString *playedSource = entry[@"source"];
-        if (playedSource.length) {
-            SGExternalChainReportSuccess(playedSource);
-            SGExternalRememberRun(self->_uri, playedSource,
-                entry[@"quality"] ?: @"");
-        }
+        // The chain handover is yet to happen; report clean only once it does (or the
+        // old AVPlayer path starts).
+        if (!self->_pcmCapable) [self reportActivePlaybackSuccess];
         double trackSeconds = 0;
         SPTPlayerState *readyState = SGPlayerState();
         if (readyState && readyState.duration > 0) trackSeconds = readyState.duration;
         SGExternalAudioSetStatus([NSString stringWithFormat:
-            @"AVPlayer: ready (track %.1f s, %@%@, lead %+.2f); seek completed",
+            @"External: ready (track %.1f s, %@%@, lead %+.2f); seek completed",
             trackSeconds,
             self->_fileIsFlac ? @"flac" : @"mp4",
             self->_flacRate
@@ -2104,22 +2480,26 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         && fabs(playbackSpeed - 1) > 0.001;
     BOOL singChanged = SGSingChangesSound();
     BOOL losslessEnabled = SGFlag(SGKeyLossless, NO);
-    BOOL soundModified = speedChanged || singChanged || losslessEnabled;
-    if (!enabled || soundModified || !uri.length) {
+    BOOL soundModified = speedChanged || singChanged;
+    // The PCM chain carries Sing and speed; the AVPlayer fallback cannot, and ends when
+    // either changes while it is already playing. A fresh song still tries the chain.
+    BOOL fallbackCannotCarry = soundModified && _takenOver && !_pcmMode && !_pcmCapable
+        && !_pendingSeek;
+    if (!enabled || losslessEnabled || !uri.length || fallbackCannotCarry) {
         if (!uri.length) {
             SGExternalAudioSetStatus(@"Player state: no track URI");
         } else if (!enabled) {
             SGExternalAudioSetStatus(@"External audio: switch is off");
+        } else if (losslessEnabled) {
+            SGExternalAudioSetStatus(@"External audio: disabled while Lossless is enabled");
         } else if (speedChanged) {
             SGExternalAudioSetStatus(@"External audio: disabled while playback speed is changed");
-        } else if (singChanged) {
-            SGExternalAudioSetStatus(@"External audio: disabled while Sing changes audio");
         } else {
-            SGExternalAudioSetStatus(@"External audio: disabled while Lossless is enabled");
+            SGExternalAudioSetStatus(@"External audio: disabled while Sing changes audio");
         }
         // an empty uri here is a transient report, not a song change: keep the session
         if ((_takenOver || _swapping) && uri.length) [self endTakeover];
-        if (!enabled || soundModified) [self dropLastTrack];
+        if (!enabled || losslessEnabled || soundModified) [self dropLastTrack];
         return;
     }
     if (!state.isPlaying || state.isPaused)
@@ -2178,6 +2558,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         _pendingPlay = state.isPlaying && !state.isPaused;
         return;
     }
+    [self observePCMPosition:position state:state];
     if (state.isPaused) {
         [self scheduleTransportPaused:YES];
         return;

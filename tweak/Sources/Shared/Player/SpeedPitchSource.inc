@@ -101,6 +101,9 @@ uint64_t SGPlayerConsumeFirstSounding(void) {
 }
 BOOL SGPlayerSourceSilent(void) { return SGPlayerSourceStatus(NULL) == SGPlayerSourceStateSilent; }
 void SGPlayerInvalidateSource(void) { notifySourceInvalidated(); }
+SGPlayerSourceSelector SGPlayerGetSourceSelector(void) {
+    return atomic_load_explicit(&sg_sourceSelector, memory_order_acquire);
+}
 void SGPlayerSetSourceSelector(SGPlayerSourceSelector selector) {
     SGPlayerInvalidateSource();
     os_unfair_lock_lock(&sg_sourceLock);

@@ -123,6 +123,7 @@ void SGPlayerSetLeadReaders(SGPlayerHeldLead held, SGPlayerLeadOf of);
 typedef void (*SGPlayerSourceSelector)(AudioUnit output, uint64_t epoch, double sourceFrame,
                                       double sampleRate, UInt32 frames, AudioBufferList *data);
 void SGPlayerSetSourceSelector(SGPlayerSourceSelector selector);
+SGPlayerSourceSelector SGPlayerGetSourceSelector(void);
 // Toggle selector demand without detaching or invalidating a retained process-lifetime callback.
 void SGPlayerSetSourceSelectorActive(BOOL active);
 uint64_t SGPlayerSourceEpoch(void);
