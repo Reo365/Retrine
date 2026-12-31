@@ -6448,6 +6448,7 @@ Copyright (c) GD Studio (README neuvádí rok)
 "settings.external.default" = "(vestavěná)";
 "settings.external.diagnostics" = "Diagnostika";
 "settings.external.diagnostics.clear" = "Vymazat záznam";
+"settings.external.diagnostics.log" = "Nedávný záznam";
 "settings.external.diagnostics.title" = "Diagnostika externího zvuku";
 "settings.external.footer" = "Zatímco hraje píseň, Retrine si od vašeho serveru vyžádá tutéž píseň podle názvu, interpreta a ISRC a stáhne ji. Jakmile je připravena, přehrávání přejde na stažený soubor a vlastní zvuk Spotify ztiché, dokud se píseň nezmění nebo nepřeskočíte. Dolby Atmos hraje jen tehdy, když ho server pro píseň nabízí.";
 "settings.external.origin" = "Hlavička Origin";

@@ -6386,6 +6386,7 @@ Portado de él, en la página Premium, anuncios y privacidad: Ocultar anuncios (
 "settings.external.default" = "(integrada)";
 "settings.external.diagnostics" = "Diagnóstico";
 "settings.external.diagnostics.clear" = "Borrar el registro";
+"settings.external.diagnostics.log" = "Registro reciente";
 "settings.external.diagnostics.title" = "Diagnóstico de audio externo";
 "settings.external.footer" = "Mientras suena una canción, Retrine pide a tu servidor la misma canción por título, artista e ISRC y la descarga. Cuando está lista, la reproducción pasa a la descarga y el audio propio de Spotify queda silenciado hasta que cambia la canción o buscas. Dolby Atmos suena solo si el servidor lo ofrece para la canción.";
 "settings.external.origin" = "Cabecera Origin";

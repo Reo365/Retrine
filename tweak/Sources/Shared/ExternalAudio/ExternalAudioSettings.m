@@ -121,14 +121,15 @@ static NSString *SGExternalDiagCompact(NSString *text) {
 
 static uint64_t sgDiagCutoff;
 
-// The console page: a terminal-like live view of the external-audio log — dark,
-// monospaced, colored by outcome, newest at the bottom, refreshing while open.
+// The diagnostics page: the external-audio log as a live list — the oldest line first,
+// the newest at the bottom, refreshing while open, colored by what the line did.
+// Styled through the page style's own cells and headers, like every other page.
 @interface SGExternalDiagConsolePage : SGPage
 @end
 
 @implementation SGExternalDiagConsolePage {
-    NSMutableArray<NSDictionary *> *_rows;   // {when: NSDate, text: NSString, kind: NSString}
-    NSString *_rendered;
+    NSMutableArray<NSDictionary *> *_rows;   // {when: NSDate, text: NSString, color: UIColor}
+    NSArray<NSDictionary *> *_rendered;
 }
 
 - (void)viewDidLoad {
@@ -136,9 +137,6 @@ static uint64_t sgDiagCutoff;
     SGPageLoads(self);
     self.title = SGL(@"settings.external.diagnostics.title", @"External audio diagnostics");
     self.refreshSelector = @selector(refreshConsole);
-    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-    self.tableView.backgroundColor = [UIColor colorWithWhite:0.055 alpha:1];
-    if (@available(iOS 15, *)) self.tableView.sectionHeaderTopPadding = 0;
     [self refreshConsole];
 }
 
@@ -147,23 +145,21 @@ static uint64_t sgDiagCutoff;
     SGInsetForBars(self.tableView);
 }
 
-// One of three buckets, off the compressed message: good news, trouble, and the rest.
-static NSString *SGExternalDiagKind(NSString *text) {
+// The outcome a line reports, as the row's tint: green when something landed, red when
+// a tier or a download failed, the plain gray for the walk of the fetch itself.
+static UIColor *SGExternalDiagColor(NSString *text) {
     for (NSString *word in @[@"skipped", @"failed", @"did not land", @"timed out", @"nothing",
                              @"stayed as downloaded", @"superseded", @"did not write"])
-        if ([text rangeOfString:word].location != NSNotFound) return @"error";
-    for (NSString *word in @[@"isrc", @"ready", @"sync ", @"Cache", @"takeover", @"downloaded",
-                             @"prefetch ready", @"flac", @"resolved"])
-        if ([text rangeOfString:word].location != NSNotFound) return @"good";
-    if ([text rangeOfString:@"waits"].location != NSNotFound
-        || [text rangeOfString:@"without an isrc"].location != NSNotFound) return @"warn";
-    return @"info";
+        if ([text rangeOfString:word].location != NSNotFound) return SGRed();
+    for (NSString *word in @[@"isrc", @"ready", @"sync", @"Cache", @"takeover", @"downloaded",
+                             @"flac", @"resolved"])
+        if ([text rangeOfString:word].location != NSNotFound) return SGGreen();
+    return SGGrey();
 }
 
 - (void)refreshConsole {
     NSMutableArray<NSDictionary *> *rows = [NSMutableArray new];
-    NSArray<NSDictionary *> *recent = SGLogRecent(sgDiagCutoff);
-    for (NSDictionary *entry in [recent reverseObjectEnumerator]) {
+    for (NSDictionary *entry in SGLogRecent(sgDiagCutoff)) {
         NSString *text = [entry[@"text"] isKindOfClass:NSString.class] ? entry[@"text"] : nil;
         if (![text hasPrefix:@"external:"] && ![text hasPrefix:@"zarz:"]
             && ![text hasPrefix:@"audio:"]) continue;
@@ -176,15 +172,18 @@ static NSString *SGExternalDiagKind(NSString *text) {
             clock.dateFormat = @"HH:mm:ss";
         });
         [rows addObject:@{
-            @"seq": entry[@"seq"] ?: @0,
-            @"when": [clock stringFromDate:[NSDate dateWithTimeIntervalSince1970:when]],
+            @"seq": [entry[@"seq"] isKindOfClass:NSNumber.class] ? entry[@"seq"] : @0,
+            @"when": [clock stringFromDate:[NSDate dateWithTimeIntervalSince1970:when]] ?: @"",
             @"text": SGExternalDiagCompact(text) ?: @"",
         }];
         if (rows.count >= 150) break;
     }
-    NSString *fingerprint = [rows valueForKeyPath:@"@unionOfObjects.seq"];
-    if ([fingerprint isEqual:_rendered]) return;
-    _rendered = [fingerprint copy];
+    // chronological, like a log: the oldest line at the top, the newest at the bottom
+    [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"seq"] compare:b[@"seq"]];
+    }];
+    if ([rows isEqualToArray:_rendered]) return;
+    _rendered = [rows copy];
     _rows = rows;
     [self.tableView reloadData];
     if (rows.count) {
@@ -202,11 +201,13 @@ static NSString *SGExternalDiagKind(NSString *text) {
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    return section == 0 ? SGSectionGap : CGFLOAT_MIN;
+    return section == 0 ? SGSectionGap : SGSectionHeaderHeight();
 }
 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    return section == 0 ? [UIView new] : nil;
+    return section == 1
+        ? SGSectionHeader(table, SGL(@"settings.external.diagnostics.log", @"Recent log"))
+        : [UIView new];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
@@ -215,29 +216,12 @@ static NSString *SGExternalDiagKind(NSString *text) {
         SGFillActionCell(cell, SGL(@"settings.external.diagnostics.clear", @"Clear the log"), nil, NO);
         return cell;
     }
-    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"diagline"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
-                                             reuseIdentifier:@"diagline"];
+    UITableViewCell *cell = SGDequeueCell(table, @"diagLine");
     NSDictionary *entry = _rows[(NSUInteger)path.row];
     NSString *when = [entry[@"when"] isKindOfClass:NSString.class] ? entry[@"when"] : @"";
     NSString *text = [entry[@"text"] isKindOfClass:NSString.class] ? entry[@"text"] : @"";
     NSString *line = [NSString stringWithFormat:@"%@  %@", when, text];
-    NSString *kind = SGExternalDiagKind(text);
-    UIColor *color = [kind isEqualToString:@"error"] ? UIColor.systemRedColor
-        : [kind isEqualToString:@"good"] ? [UIColor colorWithRed:0.45 green:0.85 blue:0.55 alpha:1]
-        : [kind isEqualToString:@"warn"] ? [UIColor colorWithRed:0.95 green:0.78 blue:0.42 alpha:1]
-        : [UIColor colorWithWhite:0.86 alpha:1];
-    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc]
-        initWithString:line attributes:@{NSFontAttributeName: [UIFont monospacedSystemFontOfSize:11
-            weight:UIFontWeightRegular], NSForegroundColorAttributeName: color}];
-    [attr addAttribute:NSForegroundColorAttributeName
-        value:[UIColor colorWithWhite:0.5 alpha:1]
-        range:NSMakeRange(0, 8)];
-    UIListContentConfiguration *content = [cell defaultContentConfiguration];
-    content.attributedText = attr;
-    cell.contentConfiguration = content;
-    cell.backgroundColor = [UIColor colorWithWhite:0.055 alpha:1];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    SGFillCell(cell, line, nil, SGExternalDiagColor(text), nil);
     return cell;
 }
 

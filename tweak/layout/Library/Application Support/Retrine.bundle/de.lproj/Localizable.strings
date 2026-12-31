@@ -2227,6 +2227,7 @@
 "settings.external.default" = "(eingebaut)";
 "settings.external.diagnostics" = "Diagnose";
 "settings.external.diagnostics.clear" = "Einträge löschen";
+"settings.external.diagnostics.log" = "Letzte Einträge";
 "settings.external.diagnostics.title" = "Externe Audio-Diagnose";
 "settings.external.footer" = "Während ein Song spielt, fragt Retrine deinen Server nach demselben Song (Titel, Interpret, ISRC) und lädt ihn herunter. Sobald er bereit ist, geht die Wiedergabe auf den Download über und Spotifys eigenes Audio bleibt stumm, bis der Song wechselt oder du suchst. Dolby Atmos spielt nur, wenn der Server ihn für den Song anbietet.";
 "settings.external.origin" = "Origin-Kopfzeile";
