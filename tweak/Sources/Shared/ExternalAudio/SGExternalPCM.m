@@ -2,17 +2,12 @@
 #import "Core/SGLog.h"
 #import "Shared/Player/SpeedPitch.h"
 #import <AudioToolbox/AudioToolbox.h>
-#import <AVFoundation/AVFoundation.h>
-#import <CoreMedia/CoreMedia.h>
 #import <UIKit/UIKit.h>
-#import <objc/runtime.h>
 #import <stdatomic.h>
 #import <pthread.h>
 #import <math.h>
 #import <string.h>
 #import <sys/time.h>
-
-// PCM session asset is released by disposeSession via stopWorker / asset close paths.
 
 // About 11 s at 96 kHz and 24 s at 44.1 kHz, stereo Float32: 8 MiB.
 #define SG_EXT_PCM_RING (1u << 20)
@@ -25,8 +20,6 @@ static const double kSGExternalPCMFadeSeconds = 0.03;
 
 typedef struct SGExternalPCMSession {
     ExtAudioFileRef file;
-    BOOL assetDecoder;          // AVAssetReader (decodes formats ExtAudioFile cannot)
-    void *asset;                // retained AVURLAsset for the asset decoder path
     double rate;
     double fileRate;
     uint64_t totalFrames;
@@ -330,7 +323,6 @@ static void disposeSession(SGExternalPCMSession *s) {
     if (!s) return;
     stopWorker(s);
     if (s->file) ExtAudioFileDispose(s->file);
-    s->asset = NULL;
     free(s->left);
     free(s->right);
     pthread_cond_destroy(&s->cond);
@@ -378,38 +370,32 @@ BOOL SGExternalPCMCanPlay(NSURL *file, NSString **reason) {
     if (!file.isFileURL) { fail(reason, @"not a local file"); return NO; }
     ExtAudioFileRef f = NULL;
     OSStatus st = ExtAudioFileOpenURL((__bridge CFURLRef)file, &f);
-    BOOL extOK = NO;
-    AudioStreamBasicDescription source = {0};
-    SInt64 frames = 0;
-    if (!st && f) {
-        UInt32 size = sizeof source;
-        st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &size, &source);
-        if (!st) {
-            size = sizeof frames;
-            st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileLengthFrames, &size, &frames);
-        }
-        extOK = !st && frames > 0
-            && source.mSampleRate >= 8000 && source.mSampleRate <= 192000;
-        if (extOK) {
-            AudioStreamBasicDescription client = {source.mSampleRate, kAudioFormatLinearPCM,
-                kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
-                4, 1, 4, 2, 32, 0};
-            st = ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof client, &client);
-            extOK = st == noErr;
-        }
-        ExtAudioFileDispose(f);
+    if (st || !f) {
+        fail(reason, [NSString stringWithFormat:@"open failed (%d)", (int)st]);
+        return NO;
     }
-    if (extOK) return YES;
-    // AVFoundation opens and decodes containers/codecs ExtAudioFile refuses (fragmented MP4,
-    // Dolby Atmos/E-AC-3, other multichannel tracks) and downmixes them to stereo Float32.
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file
-        options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
-    AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
-    double seconds = CMTimeGetSeconds(asset.duration);
-    if (track && isfinite(seconds) && seconds > 0) return YES;
-    fail(reason, [NSString stringWithFormat:@"%@; AVFoundation: %@", extOK ? @"ok" : @"ext audio failed",
-        track ? @"invalid duration" : @"no audio track"]);
-    return NO;
+    AudioStreamBasicDescription source = {0};
+    UInt32 size = sizeof source;
+    SInt64 frames = 0;
+    st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &size, &source);
+    if (!st) {
+        size = sizeof frames;
+        st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileLengthFrames, &size, &frames);
+    }
+    BOOL ok = !st && frames > 0 && source.mSampleRate >= 8000 && source.mSampleRate <= 192000;
+    if (ok) {
+        AudioStreamBasicDescription client = {source.mSampleRate, kAudioFormatLinearPCM,
+            kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+            4, 1, 4, 2, 32, 0};
+        st = ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof client, &client);
+        ok = st == noErr;
+    }
+    ExtAudioFileDispose(f);
+    if (!ok) {
+        if (st) fail(reason, [NSString stringWithFormat:@"format failed (%d)", (int)st]);
+        else fail(reason, @"not decodable as stereo PCM");
+    }
+    return ok;
 }
 
 BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
@@ -423,54 +409,35 @@ BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
     }
     ExtAudioFileRef f = NULL;
     OSStatus st = ExtAudioFileOpenURL((__bridge CFURLRef)file, &f);
-    BOOL assetDecoder = NO;
-    AVURLAsset *asset = nil;
+    if (st || !f) {
+        fail(error, [NSString stringWithFormat:@"open failed (%d)", (int)st]);
+        pthread_mutex_unlock(&sgControl);
+        return NO;
+    }
     AudioStreamBasicDescription source = {0};
+    UInt32 size = sizeof source;
     SInt64 fileFrames = 0;
-    uint64_t total = 0;
-    if (!st && f) {
-        UInt32 size = sizeof source;
-        st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &size, &source);
-        if (!st) {
-            size = sizeof fileFrames;
-            st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileLengthFrames, &size, &fileFrames);
-        }
-        BOOL formatOK = !st && fileFrames > 0
-            && source.mSampleRate >= 8000 && source.mSampleRate <= 192000;
-        if (formatOK) {
-            AudioStreamBasicDescription client = {rate, kAudioFormatLinearPCM,
-                kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
-                4, 1, 4, 2, 32, 0};
-            st = ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof client, &client);
-            if (st == noErr) {
-                total = (uint64_t)floor((double)fileFrames * rate / source.mSampleRate);
-            } else {
-                ExtAudioFileDispose(f);
-                f = NULL;
-            }
-        } else {
-            ExtAudioFileDispose(f);
-            f = NULL;
-        }
+    st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &size, &source);
+    if (!st) {
+        size = sizeof fileFrames;
+        st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileLengthFrames, &size, &fileFrames);
     }
-    if (!f) {
-        asset = [AVURLAsset URLAssetWithURL:file
-            options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
-        AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
-        double seconds = CMTimeGetSeconds(asset.duration);
-        if (!track || !isfinite(seconds) || seconds <= 0) {
-            asset = nil;
-            fail(error, @"no decodable audio track");
-            pthread_mutex_unlock(&sgControl);
-            return NO;
-        }
-        total = (uint64_t)floor(seconds * rate);
-        assetDecoder = YES;
-        source.mSampleRate = rate;
+    BOOL formatOK = !st && fileFrames > 0
+        && source.mSampleRate >= 8000 && source.mSampleRate <= 192000;
+    AudioStreamBasicDescription client = {rate, kAudioFormatLinearPCM,
+        kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+        4, 1, 4, 2, 32, 0};
+    if (formatOK)
+        st = ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof client, &client);
+    if (!formatOK || st) {
+        ExtAudioFileDispose(f);
+        fail(error, [NSString stringWithFormat:@"client format failed (%d)", (int)st]);
+        pthread_mutex_unlock(&sgControl);
+        return NO;
     }
+    uint64_t total = (uint64_t)floor((double)fileFrames * rate / source.mSampleRate);
     if (total < 2) {
-        if (f) ExtAudioFileDispose(f);
-        asset = nil;
+        ExtAudioFileDispose(f);
         fail(error, @"file is too short");
         pthread_mutex_unlock(&sgControl);
         return NO;
@@ -482,15 +449,12 @@ BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
     if (startFrame >= total) startFrame = total - 1;
     SGExternalPCMSession *s = calloc(1, sizeof *s);
     if (!s) {
-        if (f) ExtAudioFileDispose(f);
-        asset = nil;
+        ExtAudioFileDispose(f);
         fail(error, @"not enough memory");
         pthread_mutex_unlock(&sgControl);
         return NO;
     }
     s->file = f;
-    s->assetDecoder = assetDecoder;
-    s->asset = (__bridge void *)asset;
     s->rate = rate;
     s->fileRate = source.mSampleRate;
     s->totalFrames = total;
@@ -499,9 +463,8 @@ BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
     if (!s->left || !s->right) {
         free(s->left);
         free(s->right);
-        s->asset = NULL;
-        if (f) ExtAudioFileDispose(f);
         free(s);
+        ExtAudioFileDispose(f);
         fail(error, @"not enough memory for the ring");
         pthread_mutex_unlock(&sgControl);
         return NO;
