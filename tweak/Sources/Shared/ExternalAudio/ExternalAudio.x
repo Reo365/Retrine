@@ -692,9 +692,10 @@ static void *kItemStatusContext = &kItemStatusContext;
     if (_prefetching || _fetching) return;
     if (!SGInt(SGKeyExternalAudioPrefetch, 1)) return;
     if (SGInt(SGKeyExternalAudioWiFiOnly, 1) && !sgExternalNotExpensive) return;
-    // Prefetch is optional traffic: skip it in Low Power Mode or on a constrained link,
-    // the current song still fetches normally.
-    if (NSProcessInfo.processInfo.lowPowerModeEnabled || sgExternalConstrained) return;
+    // Prefetch is optional traffic: skip it in Low Power Mode, on a constrained link or
+    // once the phone is hot, the current song still fetches normally.
+    if (NSProcessInfo.processInfo.lowPowerModeEnabled || sgExternalConstrained
+        || NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious) return;
     NSDate *grace = sgCacheClearGrace;
     if (grace && [grace timeIntervalSinceDate:NSDate.date] > 0) return;   // just cleared
     SPTPlayerState *state = SGPlayerState();
@@ -1678,6 +1679,20 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         [self pcmSourceFailed:@"the file ended early"];
         return;
     }
+    if (SGExternalPCMActive() && _fileDuration > 0) {
+        SPTPlayerState *endState = SGPlayerState();
+        double played = SGExternalPCMPosition();
+        BOOL advancing = endState && endState.isPlaying && !endState.isPaused;
+        if (advancing && isfinite(played) && played >= _fileDuration - 0.05) {
+            double trackDuration = endState.duration;
+            SGLog(@"external: PCM source ended at %.1f s (track %.1f s); Spotify finishes",
+                _fileDuration, trackDuration);
+            SGExternalAudioSetStatus(@"External: chain playback finished");
+            _gaveUp = YES;
+            [self endTakeover];
+            return;
+        }
+    }
     if (!SGPlayerSpeedAllowed()) return;
     AudioStreamBasicDescription format = {0};
     if (!SGPlayerMusicClientFormat(&format)) return;
@@ -1689,7 +1704,9 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         SPTPlayerState *live = SGPlayerState();
         double reported = [self mirrorTarget];
         double rendered = SGExternalPCMPosition();
-        double expected = [self pcmTargetForPosition:reported];
+        // The selector is pulled ahead by Sing's held lead even after the mic/stage stops
+        // changing the sound; that buffered audio is not drift and must not seek the file back.
+        double expected = [self pcmTargetForPosition:reported] + SGSingHeldLead();
         if (live && live.isPlaying && !live.isPaused && !SGSingChangesSound()
             && now >= _pcmSeekGuardUntil && isfinite(rendered) && isfinite(expected)) {
             double drift = rendered - expected;
@@ -1809,7 +1826,8 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         strong->_pcmDriftStrikes = 0;
         [strong reportActivePlaybackSuccess];
         if (strong->_spotifyGain != 1.0f) [strong fadeSpotifyGainTo:1 duration:kSGHandoffFade];
-        [player play];
+        player.volume = 0;
+        if (player.rate != 0) [player pause];
         SGExternalAudioSetStatus(@"External: chain playback started");
         SGLog(@"external: PCM handoff at %.2f s (%.0f Hz); Sing, speed and effects see the file",
             target, format.mSampleRate);
@@ -1829,7 +1847,8 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         double position = [self mirrorTarget];
         if (isfinite(position) && SGExternalPCMActive())
             [self seekPCMToTrackPosition:position];
-        if (player.rate == 0) [player play];
+        player.volume = 0;
+        if (player.rate != 0) [player pause];
         SGExternalAudioSetStatus(@"External: chain playback started");
         return;
     }
@@ -2153,7 +2172,8 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                 if (isfinite(position) && SGExternalPCMActive())
                     [self seekPCMToTrackPosition:position];
             }
-            if (player.rate == 0) [player play];
+            player.volume = 0;
+            if (player.rate != 0) [player pause];
             SGExternalAudioSetStatus(@"External: chain playback started");
         }
         return;

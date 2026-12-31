@@ -13,9 +13,14 @@
 
 // About 11 s at 96 kHz and 24 s at 44.1 kHz, stereo Float32: 8 MiB.
 #define SG_EXT_PCM_RING (1u << 20)
-#define SG_EXT_PCM_CHUNK 16384u
+#define SG_EXT_PCM_CHUNK 8192u
+// Decode at most this far ahead of what the render chain has consumed. The old full-ring
+// fill decoded over 20 s ahead at start and after every seek, a needless CPU/heat burst;
+// Sing's held lead is at most about 5 s, so 8 s leaves comfortable headroom.
+static const double kSGExternalPCMLookaheadSeconds = 8.0;
 // How long the first ring fill waits at start before proceeding with whatever decoded.
-static const double kSGExternalPCMStartWait = 0.30;
+// Kept short so a slow software decoder (Atmos/E-AC-3) does not block the main thread.
+static const double kSGExternalPCMStartWait = 0.08;
 // Crossfade from Spotify's own slice to the file after a start/seek so the frame jump
 // does not click; the rings are already at the same track position.
 static const double kSGExternalPCMFadeSeconds = 0.03;
@@ -32,6 +37,7 @@ typedef struct SGExternalPCMSession {
     double rate;
     double fileRate;
     uint64_t totalFrames;
+    uint64_t lookaheadFrames;
     float *left;
     float *right;
     pthread_t thread;
@@ -295,12 +301,12 @@ static void *sgExternalPCMWorker(void *arg) {
         }
         uint64_t read = MAX(atomic_load_explicit(&s->readAt, memory_order_relaxed),
                             atomic_load_explicit(&s->ringStart, memory_order_acquire));
-        // Keep the whole ring ahead of the reader; park when the buffer is full, and wake
-        // on a timed wait so the reader does not need to lock from the render thread.
-        if (end > read + (uint64_t)SG_EXT_PCM_RING - 2u * SG_EXT_PCM_CHUNK) {
+        // Keep a bounded lookahead ahead of the reader; park when it is full, and wake on a
+        // timed wait so the reader does not need to lock from the render thread.
+        if (end > read + s->lookaheadFrames) {
             uint64_t buffered = end > read ? end - read : 0;
-            const uint64_t lowWater = SG_EXT_PCM_RING / 2;
-            double seconds = buffered > lowWater ? (double)(buffered - lowWater) / s->rate : 0.02;
+            double seconds = buffered > s->lookaheadFrames
+                ? (double)(buffered - s->lookaheadFrames) / s->rate : 0.02;
             seconds = MIN(MAX(seconds, 0.02), 2.0);
             pthread_mutex_lock(&s->lock);
             if (atomic_load_explicit(&s->seekSerial, memory_order_acquire) == curSeek)
@@ -633,6 +639,9 @@ BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
     s->rate = rate;
     s->fileRate = source.mSampleRate;
     s->totalFrames = total;
+    uint64_t lookahead = (uint64_t)llround(rate * kSGExternalPCMLookaheadSeconds);
+    uint64_t maxLookahead = (uint64_t)SG_EXT_PCM_RING - 2u * SG_EXT_PCM_CHUNK;
+    s->lookaheadFrames = MIN(MAX(lookahead, (uint64_t)2u * SG_EXT_PCM_CHUNK), maxLookahead);
     s->left = calloc(SG_EXT_PCM_RING, sizeof(float));
     s->right = calloc(SG_EXT_PCM_RING, sizeof(float));
     if (!s->left || !s->right) {

@@ -145,6 +145,8 @@ int main(void) {
         REQUIRE(SGExternalPCMCanPlay([NSURL fileURLWithPath:multi], &reason));
         REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:multi], 0.0, 16000, 0.5, &error));
         REQUIRE(SGExternalPCMActive());
+        // The AVAssetReader path opens asynchronously; the selector fades in once its ring fills.
+        usleep(200000);
         source = 0;
         for (int i = 0; i < 8; i++) {
             render(gSelector, (AudioUnit)(uintptr_t)1, gEpoch, (double)source, 16000, 256, l, r);
