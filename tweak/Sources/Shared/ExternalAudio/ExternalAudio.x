@@ -1811,7 +1811,18 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         // The ExtAudioFile / AVAssetReader open inside SGExternalPCMStart blocks the
         // calling thread. Run it on a background queue so the main thread is not stalled,
         // then return to the main queue to install the selector and report success.
-        if (strong->_pcmStartInFlight) return;
+        // PCM이 시작 중이거나 이미 활성이면 외부 오디오만이 들리도록 AVPlayer를
+        // 완전히 정지시킨다. seek/줄 탭 등으로 타이머가 계속 돌 때 두 음원이
+        // 겹쳐 듣히는 것을 막는다.
+        if (strong->_pcmStartInFlight || SGExternalPCMActive()) {
+            player.volume = 0;
+            if (player.rate != 0) [player pause];
+            return;
+        }
+        // PCM 오픈을 백그라운드로 보내기 전에 AVPlayer를 확실히 정지시켜,
+        // PCM이 준비될 때까지 두 음원이 겹쳐 듣히지 않도록 한다.
+        player.volume = 0;
+        if (player.rate != 0) [player pause];
         strong->_pcmStartInFlight = YES;
         __block NSString *pcmError = nil;
         dispatch_queue_t pcmQueue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
@@ -2297,6 +2308,9 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     }
     _lastForcedSeekAt = now;
     if (_pcmMode) {
+        AVPlayer *pcmPlayer = _player;
+        pcmPlayer.volume = 0;
+        if (pcmPlayer.rate != 0) [pcmPlayer pause];
         SPTPlayerState *pcmState = SGPlayerState();
         double target = [self mirrorTarget];
         if (pcmState && isfinite(target) && (pcmState.isPlaying || pcmState.isPaused))
