@@ -521,12 +521,28 @@ static void *kItemStatusContext = &kItemStatusContext;
 
 // Drops every cached song except the one playing, files and index together.
 - (void)clearCache {
+    // everything goes, including the song playing from the cache: the player holds the
+    // file open, so the sound continues until the next handover either way
+    NSUInteger count = 0;
+    unsigned long long bytes = 0;
     for (NSString *key in [_cacheOrder copy]) {
-        if ([key isEqualToString:_activeCacheKey]) continue;
+        NSDictionary *entry = _sessionCache[key];
+        NSURL *file = [entry[@"file"] isKindOfClass:NSURL.class] ? entry[@"file"] : nil;
+        if (file) {
+            NSDictionary *attrs = [NSFileManager.defaultManager
+                attributesOfItemAtPath:file.path error:nil];
+            bytes += [attrs[NSFileSize] unsignedLongLongValue];
+        }
         [self removeCacheEntryForKey:key deleteFile:YES];
+        count++;
+    }
+    _activeCacheKey = nil;
+    if (_takeoverFile) {
+        [NSFileManager.defaultManager removeItemAtURL:_takeoverFile error:nil];
+        _takeoverFile = nil;
     }
     SGExternalAudioSetStatus(@"Cache: cleared");
-    SGLog(@"external: the cache is cleared");
+    SGLog(@"external: the cache is cleared (%lu entries, %llu bytes)", (unsigned long)count, bytes);
 }
 
 - (void)discardCurrentCacheEntry {

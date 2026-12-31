@@ -253,7 +253,8 @@ static NSString *SGExternalCacheSizeText(void) {
 @end
 
 UIViewController *SGExternalAudioDiagnosticsPage(void) {
-    return [SGExternalDiagConsolePage new];
+    // the same inset-grouped table the other pages use: rounded native cells
+    return [[SGExternalDiagConsolePage alloc] initWithStyle:UITableViewStyleInsetGrouped];
 }
 
 UIViewController *SGExternalAudioSettingsPage(void) {
