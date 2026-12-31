@@ -22,4 +22,12 @@ NSUInteger SGExternalAudioFetchEpoch(void);
 NSString *SGExternalAudioStatus(void);
 double SGExternalTurnstileJWTExpiry(NSString *jwt);  // exp from the payload, 0 when unreadable
 
+// The same chain, leaving one source out for this request: a file that AVPlayer could not
+// play is discarded and the song is asked for again from the other source first.
+void SGExternalFetchStreamExcludingSource(NSString *title, NSString *artist, NSString *album,
+                                           NSString *isrc, NSInteger durationSeconds,
+                                           NSInteger quality, NSString *_Nullable skipSource,
+                                           void (^done)(SGExternalStream *_Nullable stream,
+                                                        NSString *_Nullable error));
+
 NS_ASSUME_NONNULL_END

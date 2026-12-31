@@ -177,11 +177,25 @@ static void SGExternalChainRun(NSArray<NSString *> *order, NSUInteger orderIndex
     SGExternalGeekedFetchTier(request, tier, next);
 }
 
+void SGExternalFetchStreamExcludingSource(NSString *title, NSString *artist, NSString *album,
+                                           NSString *isrc, NSInteger durationSeconds,
+                                           NSInteger quality, NSString *skipSource,
+                                           void (^done)(SGExternalStream *_Nullable stream,
+                                                        NSString *_Nullable error)) {
+    NSArray<NSString *> *order = SGExternalSourceOrder();
+    if (skipSource.length && order.count > 1) {
+        NSMutableArray<NSString *> *filtered = [order mutableCopy];
+        [filtered removeObject:skipSource];
+        if (filtered.count) order = filtered;
+    }
+    SGExternalChainRun(order, 0, SGExternalLadder(), 0, title, artist, album, isrc,
+        durationSeconds, [NSMutableDictionary new], done);
+}
+
 void SGExternalFetchStream(NSString *title, NSString *artist, NSString *album, NSString *isrc,
                            NSInteger durationSeconds, NSInteger quality,
                            void (^done)(SGExternalStream *_Nullable stream,
                                         NSString *_Nullable error)) {
-    NSArray<NSString *> *order = SGExternalSourceOrder();
-    SGExternalChainRun(order, 0, SGExternalLadder(), 0, title, artist, album, isrc,
-        durationSeconds, [NSMutableDictionary new], done);
+    SGExternalFetchStreamExcludingSource(title, artist, album, isrc, durationSeconds, quality,
+        nil, done);
 }

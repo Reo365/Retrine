@@ -94,19 +94,52 @@ static const double kSGHandoffTolerance = 0.012;
 static const int kSGHandoffAligns = 8;
 static const double kSGSeekLeadGuess = 0.02;
 
-// A FLAC payload that landed under an .mp4 name is renamed by content, so the cache and
-// the pipeline compensation see the real format. (An assembled fMP4 carries MP4 magic
-// and stays.)
-static NSURL *SGExternalFlacRenamed(NSURL *playable) {
-    if (!playable || [playable.path.pathExtension isEqualToString:@"flac"]) return playable;
-    NSData *head = [NSData dataWithContentsOfFile:playable.path
-        options:NSDataReadingMappedIfSafe error:nil];
-    if (head.length < 4 || memcmp(head.bytes, "fLaC", 4) != 0) return playable;
-    NSURL *flacURL = [playable.URLByDeletingPathExtension URLByAppendingPathExtension:@"flac"];
-    [NSFileManager.defaultManager removeItemAtURL:flacURL error:nil];
-    if ([NSFileManager.defaultManager moveItemAtURL:playable toURL:flacURL error:nil])
-        return flacURL;
+// What the bytes actually are: fLaC with a sane STREAMINFO, an MP4 family box, or a
+// lossy (AAC ADTS / MPEG audio / ID3-tagged) stream. nil means nothing playable — a
+// truncated download, an error page or an unreadable container, which AVPlayer would
+// otherwise reject with a generic item failure after the handoff has begun.
+static NSString *SGExternalContentKind(NSURL *file) {
+    if (!file.isFileURL) return nil;
+    NSData *head = [NSData dataWithContentsOfURL:file options:NSDataReadingMappedIfSafe
+        error:nil];
+    if (head.length < 12) return nil;
+    const uint8_t *b = head.bytes;
+    if (head.length >= 42 && memcmp(b, "fLaC", 4) == 0) {
+        uint32_t rate = ((uint32_t)b[18] << 12) | ((uint32_t)b[19] << 4) | (b[20] >> 4);
+        uint32_t channels = ((b[20] >> 1) & 7) + 1;
+        uint32_t bits = (((b[20] & 1) << 4) | (b[21] >> 4)) + 1;
+        return (rate > 0 && channels > 0 && bits > 0) ? @"flac" : nil;
+    }
+    if (memcmp(b + 4, "ftyp", 4) == 0 || memcmp(b + 4, "styp", 4) == 0
+        || memcmp(b + 4, "moov", 4) == 0 || memcmp(b + 4, "moof", 4) == 0
+        || memcmp(b + 4, "sidx", 4) == 0 || memcmp(b + 4, "free", 4) == 0) return @"mp4";
+    if (b[0] == 0xFF && (b[1] & 0xF6) == 0xF0) return @"aac";   // ADTS
+    if (memcmp(b, "ID3", 3) == 0
+        || (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0 && (b[1] & 0x06) != 0)) return @"mp3";
+    return nil;
+}
+
+static BOOL SGExternalFilePlayable(NSURL *file) {
+    return SGExternalContentKind(file) != nil;
+}
+
+// A payload that landed under the wrong name is renamed by content, so AVPlayer picks
+// the right demuxer and the cache stops misleading the next launch.
+static NSURL *SGExternalRenamedForContent(NSURL *playable) {
+    if (!playable) return nil;
+    NSString *kind = SGExternalContentKind(playable);
+    if (!kind.length) return playable;
+    if ([playable.path.pathExtension.lowercaseString isEqualToString:kind]) return playable;
+    NSURL *renamed = [playable.URLByDeletingPathExtension
+        URLByAppendingPathExtension:kind];
+    [NSFileManager.defaultManager removeItemAtURL:renamed error:nil];
+    if ([NSFileManager.defaultManager moveItemAtURL:playable toURL:renamed error:nil])
+        return renamed;
     return playable;
+}
+
+static NSURL *SGExternalFlacRenamed(NSURL *playable) {
+    return SGExternalRenamedForContent(playable);
 }
 
 // The server's muxed FLAC — FLAC frames inside a fragmented MP4 whose timing AVPlayer
@@ -378,6 +411,9 @@ static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *
     double _flacSeconds;         // the file's own sample count over its rate
     BOOL _prefetching;           // the next track is being fetched for the cache
     NSString *_prefetchUri;      // the song the prefetch is bringing down
+    NSURL *_retiredFile;         // a replaced file deleted once no player reads it
+    NSInteger _playbackFailures; // item failures retried for this song
+    NSString *_excludedSource;   // the source whose file just failed, skipped once
 
     NSMutableDictionary<NSString *, NSDate *> *_failedURIs;   // what recently came up empty
     SGAudioTier _takeoverTier;
@@ -430,6 +466,19 @@ static void *kItemStatusContext = &kItemStatusContext;
         restored[@"file"] = [NSURL fileURLWithPath:path];
         _sessionCache[key] = restored;
         [_cacheOrder addObject:key];
+    }
+    // Files that the index does not name (a crash mid-download, an older build's naming)
+    // are not part of the cache and only inflate the folder; sweep them at launch.
+    NSMutableSet<NSString *> *indexed = [NSMutableSet set];
+    for (NSString *key in _cacheOrder) {
+        NSURL *file = _sessionCache[key][@"file"];
+        if (file.path.length) [indexed addObject:file.path];
+    }
+    for (NSString *name in [NSFileManager.defaultManager
+            contentsOfDirectoryAtPath:_sessionDirectory error:nil]) {
+        NSString *path = [_sessionDirectory stringByAppendingPathComponent:name];
+        if (![indexed containsObject:path])
+            [NSFileManager.defaultManager removeItemAtPath:path error:nil];
     }
     _spotifyGain = 1;
     return self;
@@ -500,13 +549,34 @@ static void *kItemStatusContext = &kItemStatusContext;
     return nil;
 }
 
+// Deletes a cached file now, unless a player still reads it as its current item: then
+// it is kept until the takeover ends or the next item takes over, so playback is never
+// pulled out from under AVPlayer.
+- (void)retireFile:(NSURL *)file {
+    if (!file || !file.isFileURL) return;
+    if (_takeoverFile && [file.path isEqualToString:_takeoverFile.path]) {
+        if (_retiredFile && ![_retiredFile.path isEqualToString:file.path])
+            [NSFileManager.defaultManager removeItemAtURL:_retiredFile error:nil];
+        _retiredFile = file;
+        return;
+    }
+    [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+}
+
+- (void)flushRetiredFile {
+    if (!_retiredFile) return;
+    NSURL *file = _retiredFile;
+    _retiredFile = nil;
+    [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+}
+
 - (void)removeCacheEntryForKey:(NSString *)key deleteFile:(BOOL)deleteFile {
     if (!key.length) return;
     NSDictionary *entry = _sessionCache[key];
     NSURL *file = [entry[@"file"] isKindOfClass:NSURL.class] ? entry[@"file"] : nil;
     [_sessionCache removeObjectForKey:key];
     [_cacheOrder removeObject:key];
-    if (deleteFile && file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+    if (deleteFile && file) [self retireFile:file];
     [self persistCacheIndex];
 }
 
@@ -515,18 +585,16 @@ static void *kItemStatusContext = &kItemStatusContext;
     NSDictionary *previous = _sessionCache[key];
     NSURL *oldFile = [previous[@"file"] isKindOfClass:NSURL.class] ? previous[@"file"] : nil;
     NSURL *newFile = [entry[@"file"] isKindOfClass:NSURL.class] ? entry[@"file"] : nil;
-    if (oldFile && newFile && ![oldFile isEqual:newFile])
-        [NSFileManager.defaultManager removeItemAtURL:oldFile error:nil];
+    if (oldFile && newFile && ![oldFile isEqual:newFile]) [self retireFile:oldFile];
     _sessionCache[key] = entry;
     [_cacheOrder removeObject:key];
     [_cacheOrder addObject:key];
     [self persistCacheIndex];
 }
 
-// Drops every cached song except the one playing, files and index together.
+// Empties the cache — the index and every file on disk; the one playing is unlinked the
+// moment its player lets go, so a song mid-load is never made to fail.
 - (void)clearCache {
-    // everything goes, including the song playing from the cache: the player holds the
-    // file open, so the sound continues until the next handover either way
     NSUInteger count = 0;
     unsigned long long bytes = 0;
     for (NSString *key in [_cacheOrder copy]) {
@@ -542,8 +610,14 @@ static void *kItemStatusContext = &kItemStatusContext;
     }
     _activeCacheKey = nil;
     if (_takeoverFile) {
-        [NSFileManager.defaultManager removeItemAtURL:_takeoverFile error:nil];
+        [self retireFile:_takeoverFile];
         _takeoverFile = nil;
+    }
+    for (NSString *name in [NSFileManager.defaultManager
+            contentsOfDirectoryAtPath:_sessionDirectory error:nil]) {
+        NSString *path = [_sessionDirectory stringByAppendingPathComponent:name];
+        if (_retiredFile && [path isEqualToString:_retiredFile.path]) continue;
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
     }
     SGExternalAudioSetStatus([NSString stringWithFormat:@"Cache: cleared (%lu entries, %.0f MB)",
         (unsigned long)count, bytes / 1024.0 / 1024.0]);
@@ -555,6 +629,7 @@ static void *kItemStatusContext = &kItemStatusContext;
 
 - (void)discardCurrentCacheEntry {
     if (_activeCacheKey.length) [self removeCacheEntryForKey:_activeCacheKey deleteFile:NO];
+    _activeCacheKey = nil;
     if (_takeoverFile) [NSFileManager.defaultManager removeItemAtURL:_takeoverFile error:nil];
 }
 
@@ -663,7 +738,16 @@ static void *kItemStatusContext = &kItemStatusContext;
         [NSFileManager.defaultManager removeItemAtURL:file error:nil];
         if ([NSFileManager.defaultManager moveItemAtURL:stream.url toURL:file error:nil])
             stream.url = file;
-        stored(stream.url);
+        NSURL *playable = SGExternalFlacRenamed(SGExternalFlacNormalized(stream, stream.url));
+        if (!SGExternalFilePlayable(playable)) {
+            _prefetching = NO;
+            _prefetchUri = nil;
+            SGLog(@"external: prefetch did not produce playable audio");
+            if (playable) [NSFileManager.defaultManager removeItemAtURL:playable error:nil];
+            [self handOverFromPrefetch:nextUri];
+            return;
+        }
+        stored(playable);
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -699,7 +783,9 @@ static void *kItemStatusContext = &kItemStatusContext;
                 }
                 if (playable)
                     playable = SGExternalFlacRenamed(SGExternalFlacNormalized(stream, playable));
-                if (!playable) {
+                if (!playable || !SGExternalFilePlayable(playable)) {
+                    SGLog(@"external: prefetch file was not playable audio");
+                    if (playable) [NSFileManager.defaultManager removeItemAtURL:playable error:nil];
                     strong->_prefetching = NO;
                     strong->_prefetchUri = nil;
                     [strong handOverFromPrefetch:nextUri];
@@ -760,14 +846,21 @@ static void *kItemStatusContext = &kItemStatusContext;
     BOOL flac = codec.length && [codec caseInsensitiveCompare:@"flac"] == NSOrderedSame;
     NSString *ext = flac ? @"flac" : @"mp4";
     NSString *key = [NSString stringWithFormat:@"%@|%@", uri ?: @"", source ?: @""];
-    NSString *name = [NSString stringWithFormat:@"%@-%lu.%@",
-        (source ?: @"src").lowercaseString, (unsigned long)key.hash, ext];
+    // A fresh name for every download: a refetch or quality change never overwrites the
+    // file a player is still reading (which is what made AVPlayer fail mid-song), and the
+    // old entry is retired only once that player has stopped.
+    NSString *nonce = [NSUUID.UUID.UUIDString lowercaseString];
+    nonce = [[nonce componentsSeparatedByString:@"-"] firstObject] ?: @"0";
+    NSString *name = [NSString stringWithFormat:@"%@-%lu-%@.%@",
+        (source ?: @"src").lowercaseString, (unsigned long)key.hash, nonce, ext];
     return [NSURL fileURLWithPath:[_sessionDirectory stringByAppendingPathComponent:name]];
 }
 
 - (void)dropLastTrack {
     _uri = nil;
     _gaveUp = NO;
+    _playbackFailures = 0;
+    _excludedSource = nil;
     _lastPosition = 0;
     [self endTakeover];
 }
@@ -973,6 +1066,7 @@ static void *kItemStatusContext = &kItemStatusContext;
         _spotifyLowered = NO;
         [self fadeSpotifyGainTo:1 duration:duration];
     }
+    BOOL fading = NO;
     if (player) {
         if (_statusObserved) {
             [player.currentItem removeObserver:self forKeyPath:@"status"
@@ -980,9 +1074,22 @@ static void *kItemStatusContext = &kItemStatusContext;
             _statusObserved = NO;
         }
         if (player.rate != 0) {
+            fading = YES;
             [self fadePlayer:player to:0 duration:duration done:^{ [player pause]; }];
         } else {
             [player pause];
+        }
+    }
+    NSURL *retired = _retiredFile;
+    _retiredFile = nil;
+    if (retired) {
+        if (fading) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)((duration + 0.2) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [NSFileManager.defaultManager removeItemAtURL:retired error:nil];
+                });
+        } else {
+            [NSFileManager.defaultManager removeItemAtURL:retired error:nil];
         }
     }
 }
@@ -1079,13 +1186,7 @@ static void *kItemStatusContext = &kItemStatusContext;
         usingBlock:^(NSNotification *note) {
             if (!self->_takenOver) return;
             NSError *error = note.userInfo[AVPlayerItemFailedToPlayToEndTimeErrorKey];
-            SGExternalAudioSetStatus([NSString stringWithFormat:@"AVPlayer: playback failed (%@)",
-                error.localizedDescription ?: @"?"]);
-            SGLog(@"external: playback failed (%@); Spotify resumes",
-                error.localizedDescription ?: @"?");
-            [self discardCurrentCacheEntry];
-            self->_gaveUp = YES;
-            [self endTakeover];
+            [self playbackFileFailed:error];
         }];
     _stalledObserver = [NSNotificationCenter.defaultCenter
         addObserverForName:AVPlayerItemPlaybackStalledNotification
@@ -1174,6 +1275,7 @@ static void *kItemStatusContext = &kItemStatusContext;
         AVPlayer *old = strong->_swapPlayer;
         strong->_swapPlayer = nil;
         if (old) [old pause];
+        [strong flushRetiredFile];
         if (strong->_generation != swapGeneration || !strong->_swapping
             || ![strong->_uri isEqualToString:uri]) return;
         strong->_swapping = NO;
@@ -1222,6 +1324,8 @@ static void *kItemStatusContext = &kItemStatusContext;
     if (!uri.length || ![uri isEqualToString:_uri]) return;
     if (_swapping) [self endTakeoverQuick:YES];
     _gaveUp = NO;
+    _playbackFailures = 0;
+    _excludedSource = nil;
     // the rung order changed: the song is fetched again under the new order, whatever
     // the cache already holds
     [self fetchAndTakeOver:state attempt:0];
@@ -1805,6 +1909,45 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     }
 }
 
+// A file AVPlayer refused (corrupt, unreadable, wrong container): drop the cache entry
+// and ask again without the source that handed it over, before returning to Spotify.
+- (void)playbackFileFailed:(NSError *)failure {
+    NSError *underlying = failure.userInfo[NSUnderlyingErrorKey];
+    NSString *extra = underlying
+        ? [NSString stringWithFormat:@", underlying %@ %ld", underlying.domain ?: @"?",
+            (long)underlying.code]
+        : @"";
+    SGExternalAudioSetStatus([NSString stringWithFormat:@"AVPlayer: item failed (%@)",
+        failure.localizedDescription ?: @"?"]);
+    SGLog(@"external: the file failed (%@, %@ %ld%@, %@); Spotify resumes",
+        failure.localizedDescription ?: @"?", failure.domain ?: @"?", (long)failure.code,
+        extra, failure.localizedFailureReason ?: @"-");
+    NSString *source = nil;
+    if (_activeCacheKey.length) {
+        NSArray<NSString *> *parts = [_activeCacheKey componentsSeparatedByString:@"|"];
+        if (parts.count) source = parts.firstObject;
+    }
+    [self discardCurrentCacheEntry];
+    _gaveUp = YES;
+    [self endTakeover];
+    if (_playbackFailures >= 2) return;
+    SPTPlayerState *state = SGPlayerState();
+    if (!state || state.isPaused || !state.isPlaying) return;
+    if (![SGURIString(state.track.URI) isEqualToString:_uri]) return;
+    if (!SGHidden(SGKeyExternalAudio)) return;
+    double playbackSpeed = state.playbackSpeed;
+    if ((isfinite(playbackSpeed) && fabs(playbackSpeed) > 0.001 && fabs(playbackSpeed - 1) > 0.001)
+        || SGSingChangesSound() || SGFlag(SGKeyLossless, NO)) return;
+    _playbackFailures++;
+    _excludedSource = source.length ? [source copy] : nil;
+    _gaveUp = NO;
+    SGExternalAudioSetStatus([NSString stringWithFormat:
+        @"AVPlayer: retrying without %@", source ?: @"the failed source"]);
+    SGLog(@"external: retrying the song without %@ (attempt %ld)",
+        source ?: @"?", (long)_playbackFailures);
+    [self fetchAndTakeOver:state attempt:(int)_playbackFailures];
+}
+
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
                         change:(NSDictionary *)change context:(void *)context {
     if (context != kItemStatusContext) return;
@@ -1816,14 +1959,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     }
     if (!_player || object != _player.currentItem) return;
     if (_player.currentItem.status == AVPlayerItemStatusFailed) {
-        NSError *failure = _player.currentItem.error;
-        SGExternalAudioSetStatus([NSString stringWithFormat:@"AVPlayer: item failed (%@)",
-            failure.localizedDescription ?: @"?"]);
-        SGLog(@"external: the file failed (%@, %@ %ld); Spotify resumes",
-            failure.localizedDescription ?: @"?", failure.domain ?: @"?", (long)failure.code);
-        [self discardCurrentCacheEntry];
-        _gaveUp = YES;
-        [self endTakeover];
+        [self playbackFileFailed:_player.currentItem.error];
         return;
     }
     if (_player.currentItem.status != AVPlayerItemStatusReadyToPlay
@@ -1910,6 +2046,8 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         [self endTakeoverQuick:YES];
         _uri = uri;
         _gaveUp = NO;
+        _playbackFailures = 0;
+        _excludedSource = nil;
         _lastPosition = 0;
         if (state.isPlaying && !state.isPaused && !_fetching)
             [self startPlaybackForState:state attempt:0];
@@ -2019,8 +2157,10 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
 - (void)fetchChain:(NSString *)title artist:(NSString *)artist album:(NSString *)album
               isrc:(NSString *)isrc duration:(NSInteger)duration quality:(NSInteger)quality
         generation:(NSUInteger)generation {
-    SGExternalFetchStream(title, artist, album ?: @"", isrc ?: @"", duration, quality,
-        ^(SGExternalStream *stream, NSString *error) {
+    NSString *skipSource = self->_excludedSource;
+    self->_excludedSource = nil;
+    SGExternalFetchStreamExcludingSource(title, artist, album ?: @"", isrc ?: @"", duration,
+        quality, skipSource, ^(SGExternalStream *stream, NSString *error) {
             if (![self isCurrentGeneration:generation]) return;
             if (!stream) {
                 self->_fetching = NO;
@@ -2058,15 +2198,24 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                 if ([NSFileManager.defaultManager moveItemAtURL:stream.url toURL:file error:nil])
                     stream.url = file;
             }
+            // The joined manifest is frequently a muxed FLAC in an MP4 wrapper: unwrap it
+            // to native FLAC and name it by what it really is before AVPlayer sees it.
+            NSURL *playable = SGExternalFlacRenamed(
+                SGExternalFlacNormalized(stream, stream.url));
+            if (!SGExternalFilePlayable(playable)) {
+                [self retryOrGiveUp:generation attempt:attempt file:playable
+                    reason:@"the joined file was not playable audio"];
+                return;
+            }
             NSString *cacheKey = [self cacheKeyForURI:self->_uri source:source];
             SGAudioTier tier = SGExternalTierForQuality(stream.quality);
             [self storeCacheEntry:@{
-                @"file": stream.url,
+                @"file": playable,
                 @"quality": stream.quality ?: @"",
                 @"source": source,
                 @"tier": @(tier)
             } forKey:cacheKey];
-            [self replacePlaybackWithFile:stream.url tier:tier cacheKey:cacheKey];
+            [self replacePlaybackWithFile:playable tier:tier cacheKey:cacheKey];
             [self schedulePrefetch];
         });
         return;
@@ -2177,6 +2326,13 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                 return;
             }
             playable = SGExternalFlacRenamed(playable);
+            // A file AVPlayer cannot even identify is rejected here, while a fresh source
+            // can still answer, instead of failing the item after the handoff began.
+            if (!SGExternalFilePlayable(playable)) {
+                [self retryOrGiveUp:generation attempt:attempt file:playable
+                    reason:@"the downloaded file was not playable audio"];
+                return;
+            }
             NSDictionary *attrs = [NSFileManager.defaultManager
                 attributesOfItemAtPath:playable.path error:nil];
             SGLog(@"external: ready — %@ %@ (%lu bytes)", stream.quality, stream.codec,
