@@ -1863,8 +1863,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                 [strong reportActivePlaybackSuccess];
                 if (strong->_spotifyGain != 1.0f) [strong fadeSpotifyGainTo:1 duration:kSGHandoffFade];
                 player.volume = 0;
-                // Keep AVPlayer playing at volume 0 so the Dolby Atmos indicator keeps
-                // showing; the PCM selector supplies the actual sound.
+                if (player.rate == 0) [player play];
                 SGExternalAudioSetStatus(@"External: chain playback started");
                 SGLog(@"external: PCM handoff at %.2f s (%.0f Hz); Sing, speed and effects see the file",
                     target, format.mSampleRate);
@@ -1885,8 +1884,10 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
             return;
         }
         double position = [self mirrorTarget];
-        if (isfinite(position) && SGExternalPCMActive())
+        if (isfinite(position) && SGExternalPCMActive()) {
             [self seekPCMToTrackPosition:position];
+            if (player.rate == 0) [player play];
+        }
         player.volume = 0;
         SGExternalAudioSetStatus(@"External: chain playback started");
         return;
