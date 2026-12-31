@@ -16,11 +16,13 @@ NS_ASSUME_NONNULL_BEGIN
 // Whether the file can be decoded to stereo Float32 for the chain. Off the render thread.
 BOOL SGExternalPCMCanPlay(NSURL *file, NSString *_Nullable *_Nullable reason);
 // Start replacing Spotify's source with `file` from `positionSeconds`. `rate` is the music
-// output's client rate (SGPlayerMusicClientFormat). Active only while Spotify's output is
+// output's client rate (SGPlayerMusicClientFormat). `volume` is the output volume gain
+// applied to the file (1.0 = unity, clamped 0..1). Active only while Spotify's output is
 // wired to the chain. Stops any previous source first. Returns NO with a reason when the
 // file cannot be decoded or the output is not ready.
 BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
-                        double durationSeconds, NSString *_Nullable *_Nullable error);
+                        double durationSeconds, double volume,
+                        NSString *_Nullable *_Nullable error);
 // Re-anchor the file at a new track position (a seek, a skip or a restart).
 void SGExternalPCMSeekTo(double positionSeconds);
 // Stop replacing and release the decoder; Spotify's own sound plays again.
