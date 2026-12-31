@@ -2223,9 +2223,9 @@
 "settings.external.cellular320" = "Mobilfunk bei 320kbps halten";
 "settings.external.cellular320.subtitle" = "Mit ausgeschaltetem WLAN-Modus nehmen Downloads im Mobilfunk den 320-Tier statt Lossless.";
 "settings.external.clearcache" = "Cache leeren";
-"settings.external.clearcache.subtitle" = "Entfernt jeden geladenen Song. Der spielende behält seine Datei.";
 "settings.external.default" = "(eingebaut)";
 "settings.external.diagnostics" = "Diagnose";
+"settings.external.diagnostics.log" = "Letzte Einträge";
 "settings.external.diagnostics.title" = "Externe Audio-Diagnose";
 "settings.external.footer" = "Während ein Song spielt, fragt Retrine deinen Server nach demselben Song (Titel, Interpret, ISRC) und lädt ihn herunter. Sobald er bereit ist, geht die Wiedergabe auf den Download über und Spotifys eigenes Audio bleibt stumm, bis der Song wechselt oder du suchst. Dolby Atmos spielt nur, wenn der Server ihn für den Song anbietet.";
 "settings.external.origin" = "Origin-Kopfzeile";

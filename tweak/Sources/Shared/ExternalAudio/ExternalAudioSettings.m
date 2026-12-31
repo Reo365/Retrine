@@ -121,16 +121,16 @@ static NSString *SGExternalDiagCompact(NSString *text) {
 
 static uint64_t sgDiagCutoff;
 
-// The diagnostics page: a bounded console — the clear card stays pinned at the top
-// (with the cache size on it) and the log scrolls inside its own fixed region.
+// The diagnostics page: the external-audio log as a live list — the oldest line at
+// the top, the newest at the bottom, refreshing while open, colored by what the line
+// did. Styled through the page style's own cells and headers, like every other page.
 @interface SGExternalDiagConsolePage : SGPage
 @end
 
 @implementation SGExternalDiagConsolePage {
     NSMutableArray<NSDictionary *> *_rows;   // {when: NSDate, text: NSString, color: UIColor}
     NSArray<NSDictionary *> *_rendered;
-    UITableView *_console;
-    UILabel *_sizeLabel;
+    NSString *_sizeText;
 }
 
 - (void)viewDidLoad {
@@ -138,83 +138,7 @@ static uint64_t sgDiagCutoff;
     SGPageLoads(self);
     self.title = SGL(@"settings.external.diagnostics.title", @"External audio diagnostics");
     self.refreshSelector = @selector(refreshConsole);
-    // the page itself holds still; only the console region scrolls
-    self.tableView.scrollEnabled = NO;
-    self.tableView.alwaysBounceVertical = NO;
-
-    // the pinned card: clear the cache, with the cache size shown on it
-    UIView *card = [UIView new];
-    card.backgroundColor = SGCardBackground();
-    card.layer.cornerRadius = SGCardRadius;
-    card.clipsToBounds = YES;
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:card];
-
-    UIImageView *trash = [[UIImageView alloc] initWithImage:
-        [UIImage systemImageNamed:@"trash" withConfiguration:
-            [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular]]];
-    trash.tintColor = SGRed();
-    trash.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:trash];
-
-    UILabel *title = [UILabel new];
-    title.text = SGL(@"settings.external.clearcache", @"Clear the cache");
-    title.font = SGTitleFont();
-    title.textColor = SGRed();
-    title.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:title];
-
-    _sizeLabel = [UILabel new];
-    _sizeLabel.font = SGSubtitleFont();
-    _sizeLabel.textColor = SGGrey();
-    _sizeLabel.textAlignment = NSTextAlignmentRight;
-    _sizeLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:_sizeLabel];
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
-        initWithTarget:self action:@selector(clearTheCache)];
-    [card addGestureRecognizer:tap];
-
-    // the console region: a fixed-height inset-grouped table that scrolls inside itself
-    _console = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
-    _console.separatorStyle = UITableViewCellSeparatorStyleNone;
-    _console.backgroundColor = UIColor.clearColor;
-    _console.scrollsToTop = NO;
-    _console.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:_console];
-    _console.dataSource = self;
-    _console.delegate = self;
-
-    [NSLayoutConstraint activateConstraints:@[
-        [card.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:10],
-        [card.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:12],
-        [card.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-12],
-        [card.heightAnchor constraintEqualToConstant:58],
-        [trash.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
-        [trash.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
-        [title.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
-        [title.leadingAnchor constraintEqualToAnchor:trash.trailingAnchor constant:14],
-        [_sizeLabel.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
-        [_sizeLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
-        [_console.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:10],
-        [_console.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
-        [_console.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
-        [_console.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-10],
-    ]];
-
-    // the outer table controller's own list stays empty and still
-    self.tableView.dataSource = self;
     [self refreshConsole];
-}
-
-- (void)clearTheCache {
-    SGExternalAudioClearCache();
-    [self refreshConsole];
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    SGInsetForBars(self.tableView);
 }
 
 // The outcome a line reports, as the row's tint: green when something landed, red when
@@ -227,6 +151,22 @@ static UIColor *SGExternalDiagColor(NSString *text) {
                              @"flac", @"resolved"])
         if ([text rangeOfString:word].location != NSNotFound) return SGGreen();
     return SGGrey();
+}
+
+// The cache's own line for the clear row: entries and megabytes.
+static NSString *SGExternalCacheSizeText(void) {
+    NSUInteger count = 0;
+    unsigned long long bytes = 0;
+    for (NSDictionary *entry in [NSUserDefaults.standardUserDefaults
+            arrayForKey:SGKeyExternalAudioCacheIndex] ?: @[]) {
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        count++;
+        bytes += [entry[@"bytes"] isKindOfClass:NSNumber.class]
+            ? [entry[@"bytes"] unsignedLongLongValue] : 0;
+    }
+    return count
+        ? [NSString stringWithFormat:@"%lu · %.0f MB", (unsigned long)count,
+            bytes / 1024.0 / 1024.0] : @"0 MB";
 }
 
 - (void)refreshConsole {
@@ -248,53 +188,66 @@ static UIColor *SGExternalDiagColor(NSString *text) {
             @"when": [clock stringFromDate:[NSDate dateWithTimeIntervalSince1970:when]] ?: @"",
             @"text": SGExternalDiagCompact(text) ?: @"",
         }];
-        if (rows.count >= 120) break;
+        if (rows.count >= 150) break;
     }
     // chronological, like a log: the oldest line at the top, the newest at the bottom
     [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"seq"] compare:b[@"seq"]];
     }];
-    if ([rows isEqualToArray:_rendered]) { [self refreshCacheSize]; return; }
+    NSString *size = SGExternalCacheSizeText();
+    BOOL changed = ![rows isEqualToArray:_rendered] || ![_sizeText isEqualToString:size];
+    if (!changed) return;
+    _sizeText = size;
     _rendered = [rows copy];
     _rows = rows;
-    [_console reloadData];
-    [self refreshCacheSize];
-    if (_rows.count) {
-        NSIndexPath *last = [NSIndexPath indexPathForRow:((NSInteger)_rows.count - 1)
-                                               inSection:0];
-        [_console scrollToRowAtIndexPath:last
-            atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+    [self.tableView reloadData];
+    if (rows.count) {
+        NSIndexPath *last = [NSIndexPath indexPathForRow:((NSInteger)rows.count - 1)
+                                               inSection:1];
+        [self.tableView scrollToRowAtIndexPath:last
+            atScrollPosition:UITableViewScrollPositionBottom animated:YES];
     }
 }
 
-// The cache size on the clear card, kept current while the page is open.
-- (void)refreshCacheSize {
-    NSUInteger count = 0;
-    unsigned long long bytes = 0;
-    for (NSDictionary *entry in [NSUserDefaults.standardUserDefaults
-            arrayForKey:SGKeyExternalAudioCacheIndex] ?: @[]) {
-        if (![entry isKindOfClass:NSDictionary.class]) continue;
-        count++;
-        bytes += [entry[@"bytes"] isKindOfClass:NSNumber.class]
-            ? [entry[@"bytes"] unsignedLongLongValue] : 0;
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
+
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? 1 : (NSInteger)_rows.count;
+}
+
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
+    return section == 0 ? SGSectionGap : SGSectionHeaderHeight();
+}
+
+- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
+    return section == 1
+        ? SGSectionHeader(table, SGL(@"settings.external.diagnostics.log", @"Recent log"))
+        : [UIView new];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    if (path.section == 0) {
+        UITableViewCell *cell = SGDequeueCell(table, @"diagClear");
+        SGFillCell(cell, SGL(@"settings.external.clearcache", @"Clear the cache"),
+            _sizeText ?: @"0 MB", SGRed(), @"trash");
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        return cell;
     }
-    _sizeLabel.text = count
-        ? [NSString stringWithFormat:@"%lu · %.0f MB", (unsigned long)count,
-            bytes / 1024.0 / 1024.0] : @"0 MB";
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)_rows.count;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell = SGDequeueCell(_console, @"diagLine");
+    UITableViewCell *cell = SGDequeueCell(table, @"diagLine");
     NSDictionary *entry = _rows[(NSUInteger)path.row];
     NSString *when = [entry[@"when"] isKindOfClass:NSString.class] ? entry[@"when"] : @"";
     NSString *text = [entry[@"text"] isKindOfClass:NSString.class] ? entry[@"text"] : @"";
     NSString *line = [NSString stringWithFormat:@"%@  %@", when, text];
     SGFillCell(cell, line, nil, SGExternalDiagColor(text), nil);
     return cell;
+}
+
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    if (path.section == 0) {
+        SGExternalAudioClearCache();
+        [self refreshConsole];
+    }
 }
 
 @end
@@ -389,12 +342,6 @@ UIViewController *SGExternalAudioSettingsPage(void) {
         SGL(@"settings.external.cellular320.subtitle",
             @"With Wi-Fi-only off, downloads on cellular take the 320 tier instead of lossless."),
         SGKeyExternalAudioCellular320);
-    SGModRow *clearCache = SGActionRow(SGL(@"settings.external.clearcache", @"Clear the cache"),
-        SGL(@"settings.external.clearcache.subtitle",
-            @"Removes every downloaded song. The one playing keeps its file."), ^{
-            SGExternalAudioClearCache();
-        });
-    clearCache.symbol = @"trash";
     SGModRow *status = SGStatRow(SGL(@"settings.external.last_attempt", @"Last attempt"), ^{
         return SGExternalAudioStatus() ?: @"—";
     });
@@ -407,7 +354,7 @@ UIViewController *SGExternalAudioSettingsPage(void) {
         SGSection(nil, @[SGHideRow(SGL(@"settings.external.title", @"External audio"),
             SGL(@"settings.external.subtitle", @"Play the song from your own server over Spotify's stream"),
             SGKeyExternalAudio), sources, quality, status, diagnostics]),
-        SGSection(nil, @[prefetch, wifi, cellular, clearCache]),
+        SGSection(nil, @[prefetch, wifi, cellular]),
         SGSection(SGL(@"settings.external.geeked_header", @"Geeked server"), @[server, origin]),
         SGSection(SGL(@"settings.external.zarz_header", @"Zarz (Tidal & Qobuz)"), @[zarzSession]),
     ] footer:SGL(@"settings.external.footer",

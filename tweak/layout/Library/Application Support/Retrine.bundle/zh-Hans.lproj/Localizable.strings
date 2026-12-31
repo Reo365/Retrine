@@ -6382,9 +6382,9 @@
 "settings.external.cellular320" = "蜂窝网络保持 320kbps";
 "settings.external.cellular320.subtitle" = "关闭仅 Wi-Fi 后，蜂窝网络上的下载取 320 档而不是无损。";
 "settings.external.clearcache" = "清空缓存";
-"settings.external.clearcache.subtitle" = "移除所有已下载的歌曲。正在播放的一首保留文件。";
 "settings.external.default" = "（内置）";
 "settings.external.diagnostics" = "诊断";
+"settings.external.diagnostics.log" = "最近日志";
 "settings.external.diagnostics.title" = "外部音频诊断";
 "settings.external.footer" = "播放歌曲时，Retrine 会按标题、艺人和 ISRC 向你的服务器请求同一首歌并下载。就绪后播放切换到下载的音源，在歌曲切换或你拖动进度之前 Spotify 自己的音频保持静音。只有服务器为该歌曲提供杜比全景声时才会播放。";
 "settings.external.origin" = "Origin 头";

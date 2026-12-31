@@ -6382,9 +6382,9 @@ Portado de él, en la página Premium, anuncios y privacidad: Ocultar anuncios (
 "settings.external.cellular320" = "Móvil se mantiene en 320kbps";
 "settings.external.cellular320.subtitle" = "Con el modo solo Wi-Fi apagado, las descargas en datos móviles toman el nivel 320 en vez de sin pérdida.";
 "settings.external.clearcache" = "Borrar la caché";
-"settings.external.clearcache.subtitle" = "Elimina cada canción descargada. La que suena conserva su archivo.";
 "settings.external.default" = "(integrada)";
 "settings.external.diagnostics" = "Diagnóstico";
+"settings.external.diagnostics.log" = "Registro reciente";
 "settings.external.diagnostics.title" = "Diagnóstico de audio externo";
 "settings.external.footer" = "Mientras suena una canción, Retrine pide a tu servidor la misma canción por título, artista e ISRC y la descarga. Cuando está lista, la reproducción pasa a la descarga y el audio propio de Spotify queda silenciado hasta que cambia la canción o buscas. Dolby Atmos suena solo si el servidor lo ofrece para la canción.";
 "settings.external.origin" = "Cabecera Origin";

@@ -6304,9 +6304,9 @@
 "settings.external.cellular320" = "Dữ liệu di động giữ ở 320kbps";
 "settings.external.cellular320.subtitle" = "Khi tắt chế độ chỉ Wi-Fi, tải qua dữ liệu di động lấy bậc 320 thay vì lossless.";
 "settings.external.clearcache" = "Xóa bộ nhớ đệm";
-"settings.external.clearcache.subtitle" = "Xóa mọi bài đã tải. Bài đang phát giữ lại tệp của nó.";
 "settings.external.default" = "(có sẵn)";
 "settings.external.diagnostics" = "Chẩn đoán";
+"settings.external.diagnostics.log" = "Nhật ký gần đây";
 "settings.external.diagnostics.title" = "Chẩn đoán âm thanh ngoài";
 "settings.external.footer" = "Khi một bài hát đang phát, Retrine hỏi máy chủ của bạn cùng bài hát theo tên, nghệ sĩ và ISRC rồi tải về. Khi đã sẵn sàng, việc phát chuyển sang bản tải về và âm thanh của Spotify bị tắt tiếng cho đến khi đổi bài hoặc bạn tua. Dolby Atmos chỉ phát khi máy chủ cung cấp cho bài hát đó.";
 "settings.external.origin" = "Phần đầu Origin";

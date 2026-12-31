@@ -2229,9 +2229,9 @@
 "settings.external.cellular320" = "Cellular holds at 320kbps";
 "settings.external.cellular320.subtitle" = "With Wi-Fi-only off, downloads on cellular take the 320 tier instead of lossless.";
 "settings.external.clearcache" = "Clear the cache";
-"settings.external.clearcache.subtitle" = "Removes every downloaded song. The one playing keeps its file.";
 "settings.external.default" = "(built-in)";
 "settings.external.diagnostics" = "Diagnostics";
+"settings.external.diagnostics.log" = "Recent log";
 "settings.external.diagnostics.title" = "External audio diagnostics";
 "settings.external.footer" = "While a song plays, Retrine asks your server for the same song by title, artist and ISRC and downloads it. Playback moves to the download when it is ready and Spotify's own audio is muted until the song changes or you seek. Dolby Atmos plays only when the server offers it for the song.";
 "settings.external.geeked_header" = "Geeked server";

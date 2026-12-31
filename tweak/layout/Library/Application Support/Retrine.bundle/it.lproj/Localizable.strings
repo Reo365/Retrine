@@ -6480,9 +6480,9 @@
 "settings.external.cellular320" = "Cellulare resta a 320kbps";
 "settings.external.cellular320.subtitle" = "Con il solo Wi-Fi spento, i download su rete mobile prendono il livello 320 invece del lossless.";
 "settings.external.clearcache" = "Svuota la cache";
-"settings.external.clearcache.subtitle" = "Rimuove ogni brano scaricato. Quello in riproduzione conserva il file.";
 "settings.external.default" = "(integrato)";
 "settings.external.diagnostics" = "Diagnostica";
+"settings.external.diagnostics.log" = "Registro recente";
 "settings.external.diagnostics.title" = "Diagnostica audio esterno";
 "settings.external.footer" = "Mentre un brano è in riproduzione, Retrine chiede al tuo server lo stesso brano per titolo, artista e ISRC e lo scarica. Quando è pronto, la riproduzione passa al file scaricato e l'audio di Spotify resta muto finché il brano non cambia o non fai una ricerca. Dolby Atmos suona solo se il server lo offre per il brano.";
 "settings.external.origin" = "Intestazione Origin";
