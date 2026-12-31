@@ -6356,8 +6356,6 @@ Copyright (c) GD Studio (у README рік не вказано)
 "settings.external.clearcache.subtitle" = "Видаляє кожен завантажений твір. Той, що грає, зберігає свій файл.";
 "settings.external.default" = "(вбудований)";
 "settings.external.diagnostics" = "Діагностика";
-"settings.external.diagnostics.clear" = "Очистити журнал";
-"settings.external.diagnostics.log" = "Недавній журнал";
 "settings.external.diagnostics.title" = "Діагностика зовнішнього звуку";
 "settings.external.footer" = "Поки грає пісня, Retrine запитує у вашого сервера ту саму пісню за назвою, виконавцем і ISRC і завантажує її. Коли вона готова, відтворення переходить на завантаження, а власний звук Spotify замовкає, доки пісня не зміниться або ви не перемотаєте. Dolby Atmos грає лише якщо сервер пропонує його для пісні.";
 "settings.external.origin" = "Заголовок Origin";

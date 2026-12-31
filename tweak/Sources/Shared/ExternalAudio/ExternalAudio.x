@@ -584,20 +584,26 @@ static void *kItemStatusContext = &kItemStatusContext;
     NSString *artist = next.artistName ?: @"";
     SGLog(@"external: prefetching %@ — %@", nextTitle, artist);
     __weak typeof(self) weakSelf = self;
-    SGExternalFetchStream(nextTitle, artist, @"", @"", 0, SGExternalAudioPreferredQuality(),
-        ^(SGExternalStream *stream, NSString *error) {
-            SGExternalCoordinator *strong = weakSelf;
-            if (!strong) return;
-            if (!stream) {
-                strong->_prefetching = NO;
-                strong->_prefetchUri = nil;
-                if (nextUri.length) strong->_failedURIs[nextUri] = [NSDate date];
-                SGLog(@"external: prefetch found nothing (%@)", error);
-                [strong handOverFromPrefetch:nextUri];
-                return;
-            }
-            [strong prefetchStore:stream uri:nextUri];
-        });
+    // the prefetch consults the metadata cache the same way the on-demand fetch does,
+    // so both carry the ISRC and match the same catalog entry
+    SGExternalTrackMetaFetch(nextUri, ^(NSString *isrc, NSString *metaName) {
+        SGExternalCoordinator *strong = weakSelf;
+        if (!strong || !strong->_prefetching) return;
+        SGExternalFetchStream(nextTitle, artist, @"", isrc ?: @"", 0, SGExternalAudioPreferredQuality(),
+            ^(SGExternalStream *stream, NSString *error) {
+                SGExternalCoordinator *strong = weakSelf;
+                if (!strong) return;
+                if (!stream) {
+                    strong->_prefetching = NO;
+                    strong->_prefetchUri = nil;
+                    if (nextUri.length) strong->_failedURIs[nextUri] = [NSDate date];
+                    SGLog(@"external: prefetch found nothing (%@)", error);
+                    [strong handOverFromPrefetch:nextUri];
+                    return;
+                }
+                [strong prefetchStore:stream uri:nextUri];
+            });
+    });
 }
 
 // The prefetched file lands in the cache under the next track's own key; nothing plays.

@@ -6220,8 +6220,6 @@ Przeniesione z niego na stronę Premium, reklamy i prywatność: Ukryj reklamy (
 "settings.external.clearcache.subtitle" = "Usuwa każdy pobrany utwór. Grany zachowuje swój plik.";
 "settings.external.default" = "(wbudowany)";
 "settings.external.diagnostics" = "Diagnostyka";
-"settings.external.diagnostics.clear" = "Wyczyść wpisy";
-"settings.external.diagnostics.log" = "Ostatnie wpisy";
 "settings.external.diagnostics.title" = "Diagnostyka zewnętrznego dźwięku";
 "settings.external.footer" = "Gdy utwór gra, Retrine prosi serwer o ten sam utwór po tytule, wykonawcy i ISRC i pobiera go. Gdy jest gotowy, odtwarzanie przechodzi na pobrany plik, a własny dźwięk Spotify ucicha, dopóki utwór się nie zmieni ani nie przewiniesz. Dolby Atmos gra tylko wtedy, gdy serwer go oferuje dla utworu.";
 "settings.external.origin" = "Nagłówek Origin";

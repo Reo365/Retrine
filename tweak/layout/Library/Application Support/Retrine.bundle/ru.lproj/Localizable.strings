@@ -6390,8 +6390,6 @@
 "settings.external.clearcache.subtitle" = "Удаляет каждую загруженную песню. Играющая сохраняет свой файл.";
 "settings.external.default" = "(встроенный)";
 "settings.external.diagnostics" = "Диагностика";
-"settings.external.diagnostics.clear" = "Очистить журнал";
-"settings.external.diagnostics.log" = "Недавний журнал";
 "settings.external.diagnostics.title" = "Диагностика внешнего звука";
 "settings.external.footer" = "Пока играет песня, Retrine запрашивает у вашего сервера ту же песню по названию, исполнителю и ISRC и скачивает её. Когда она готова, воспроизведение переходит на загрузку, а собственный звук Spotify замолкает, пока песня не сменится или вы не перемотаете. Dolby Atmos играет только если сервер предлагает его для песни.";
 "settings.external.origin" = "Заголовок Origin";
