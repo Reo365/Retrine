@@ -554,25 +554,10 @@ BOOL SGExternalPCMCanPlay(NSURL *file, NSString **reason) {
     }
     // AVFoundation opens and decodes containers/codecs ExtAudioFile refuses (fragmented MP4,
     // Dolby Atmos/E-AC-3, other multichannel tracks) and downmixes them to stereo Float32.
-    // Dolby Digital / Dolby Digital Plus / Atmos must pass through AVPlayer untouched so the
-    // system can show the Dolby Atmos indicator. Decoding them to PCM would lose the Atmos
-    // metadata and the indicator would never light up.
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file
         options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
     AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
     double seconds = CMTimeGetSeconds(asset.duration);
-    if (track) {
-        for (id fmtDesc in track.formatDescriptions) {
-            CMAudioFormatDescriptionRef audioDesc = (__bridge CMAudioFormatDescriptionRef)fmtDesc;
-            const AudioStreamBasicDescription *asd = CMAudioFormatDescriptionGetStreamBasicDescription(audioDesc);
-            // kAudioFormatAC3 = 'ac-3', kAudioFormatEAC3 = 'eac3' — character literals avoid
-            // SDKs where the named constants are not declared.
-            if (asd && (asd->mFormatID == (UInt32)kAudioFormatAC3 || asd->mFormatID == 0x65616333 /* 'eac3' */)) {
-                fail(reason, @"Dolby Digital/EAC3 — preserve Atmos passthrough via AVPlayer");
-                return NO;
-            }
-        }
-    }
     if (track && isfinite(seconds) && seconds > 0) return YES;
     fail(reason, [NSString stringWithFormat:@"%@; AVFoundation: %@", extReason ?: @"?",
         track ? @"invalid duration" : @"no audio track"]);
