@@ -154,9 +154,177 @@ static NSInteger SGExternalMenuQualityForTier(SGAudioTier tier) {
 - (NSString *)cachedKeyForURI:(NSString *)uri;
 - (void)schedulePrefetch;
 - (void)handOverFromPrefetch:(NSString *)nextUri;
+- (void)fetchChain:(NSString *)title artist:(NSString *)artist album:(NSString *)album
+              isrc:(NSString *)isrc duration:(NSInteger)duration quality:(NSInteger)quality
+        generation:(NSUInteger)generation;
 - (void)clearCache;
 - (void)retryAfterNetworkChange;
 @end
+
+@interface SPTEsperantoCosmosTransport : NSObject
+- (id)callSingle:(NSString *)service method:(NSString *)method payload:(NSData *)payload
+      onResponse:(void (^)(NSData *answer))done;
+@end
+
+
+// --- The track's own metadata: ISRC and the original names, read from Spotify's
+// metadata service through the cosmos transport Spotify's own calls ride on. One
+// GetEntity call per track answers a MetadataItem whose track carries the external
+// ids (the ISRC among them), the name and the duration.
+
+static id sgCosmosTransport;   // Spotify's cosmos transport, captured from its own calls
+
+static BOOL SGProtoNext(const uint8_t *b, NSUInteger len, NSUInteger *pos,
+                        NSUInteger *fieldOut, int *wireOut,
+                        const uint8_t **payloadOut, NSUInteger *payloadLenOut,
+                        NSInteger *varOut) {
+    NSUInteger p = *pos;
+    while (p < len) {
+        uint64_t tag = 0; int shift = 0;
+        while (p < len) {
+            uint8_t c = b[p]; tag |= (uint64_t)(c & 0x7f) << shift; p += 1;
+            if (!(c & 0x80)) break;
+            shift += 7;
+        }
+        if (shift > 63) return NO;
+        NSUInteger field = (NSUInteger)(tag >> 3);
+        int wire = (int)(tag & 7);
+        if (field == 0) return NO;
+        if (wire == 2) {
+            uint64_t ln = 0; shift = 0;
+            while (p < len) {
+                uint8_t c = b[p]; ln |= (uint64_t)(c & 0x7f) << shift; p += 1;
+                if (!(c & 0x80)) break;
+                shift += 7;
+            }
+            if (p + ln > len) return NO;
+            *fieldOut = field; *wireOut = 2; *payloadOut = b + p;
+            *payloadLenOut = (NSUInteger)ln; *pos = p + (NSUInteger)ln;
+            if (varOut) *varOut = -1;
+            return YES;
+        }
+        if (wire == 0) {
+            uint64_t v = 0; int sh = 0;
+            while (p < len) {
+                uint8_t c = b[p]; v |= (uint64_t)(c & 0x7f) << sh; p += 1;
+                if (!(c & 0x80)) break;
+                sh += 7;
+            }
+            *fieldOut = field; *wireOut = 0; *varOut = (NSInteger)v;
+            *payloadOut = NULL; *payloadLenOut = 0; *pos = p;
+            if (varOut) *varOut = (NSInteger)v;
+            return YES;
+        }
+        return NO;   // groups and fixed width: none of these messages use them
+    }
+    return NO;
+}
+
+static NSString *SGProtoString(const uint8_t *b, NSUInteger len) {
+    return [[NSString alloc] initWithBytes:b length:len encoding:NSUTF8StringEncoding];
+}
+
+// GetEntityResponse → item(1) → MetadataItem → track(4) → Track:
+//   name(2), duration(7), external_id(10, repeated { type(1), id(2) })
+static void SGExternalMetadataParse(NSData *answer, NSString **isrcOut, NSString **nameOut,
+                                    NSString **originalTitleOut, NSInteger *durationOut) {
+    if (!answer.length) return;
+    const uint8_t *b = answer.bytes; NSUInteger len = answer.length, p = 0;
+    NSUInteger f, pl; int w; const uint8_t *payload; NSInteger v;
+    NSData *item = nil;
+    while (SGProtoNext(b, len, &p, &f, &w, &payload, &pl, &v)) {
+        if (f == 1 && w == 2) { item = [NSData dataWithBytes:payload length:pl]; break; }
+    }
+    if (!item) return;
+    const uint8_t *ib = item.bytes; NSUInteger ilen = item.length; p = 0;
+    NSData *track = nil;
+    while (SGProtoNext(ib, ilen, &p, &f, &w, &payload, &pl, &v)) {
+        if (f == 4 && w == 2) { track = [NSData dataWithBytes:payload length:pl]; break; }
+    }
+    if (!track) return;
+    const uint8_t *tb = track.bytes; NSUInteger tlen = track.length; p = 0;
+    while (SGProtoNext(tb, tlen, &p, &f, &w, &payload, &pl, &v)) {
+        if (f == 2 && w == 2 && *nameOut == nil) *nameOut = SGProtoString(payload, pl);
+        else if (f == 7 && w == 0 && *durationOut <= 0) *durationOut = v;
+        else if (f == 27 && w == 2 && *originalTitleOut == nil)
+            *originalTitleOut = SGProtoString(payload, pl);
+        else if (f == 10 && w == 2) {
+            // ExternalId { type(1), id(2) }: the isrc one is what the catalogs match by
+            const uint8_t *eb = payload; NSUInteger elen = pl, ep = 0;
+            NSString *type = nil, *identifier = nil;
+            NSUInteger ef, epl; int ew; const uint8_t *epayload; NSInteger ev;
+            while (SGProtoNext(eb, elen, &ep, &ef, &ew, &epayload, &epl, &ev)) {
+                if (ef == 1 && ew == 2) type = SGProtoString(epayload, epl);
+                else if (ef == 2 && ew == 2) identifier = SGProtoString(epayload, epl);
+            }
+            if (type && identifier && [type caseInsensitiveCompare:@"isrc"] == NSOrderedSame
+                && *isrcOut == nil) *isrcOut = identifier;
+        }
+    }
+}
+
+// The metadata fetch itself: one GetEntity per track uri, answered on Spotify's own
+// callback queue; a watchdog releases the caller if the transport never answers.
+static NSMutableDictionary<NSString *, NSDictionary *> *sgTrackMeta;   // uri → {isrc, name}
+static dispatch_once_t sgTrackMetaOnce;
+
+static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *isrc, NSString *name)) {
+    dispatch_once(&sgTrackMetaOnce, ^{ sgTrackMeta = [NSMutableDictionary new]; });
+    if (trackURI.length) {
+        NSDictionary *remembered = sgTrackMeta[trackURI];
+        if (remembered) { done(remembered[@"isrc"], remembered[@"name"]); return; }
+    }
+    id transport = sgCosmosTransport;
+    if (!transport || !trackURI.length || ![trackURI hasPrefix:@"spotify:track:"]) {
+        done(nil, nil);
+        return;
+    }
+    // GetEntityRequest { uri(1) }
+    NSString *uri = trackURI;
+    NSUInteger uriBytes = [uri lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    NSUInteger uriLenSize = 1 + (uriBytes >= 128 ? 1 : 0) + (uriBytes >= 16384 ? 1 : 0);
+    NSMutableData *payload = [NSMutableData dataWithCapacity:2 + uriLenSize + uriBytes];
+    uint8_t tag = 0x0a;
+    [payload appendBytes:&tag length:1];
+    NSUInteger remaining = uriBytes;
+    while (remaining >= 128) { uint8_t c = (uint8_t)((remaining & 0x7f) | 0x80); [payload appendBytes:&c length:1]; remaining >>= 7; }
+    uint8_t lastLen = (uint8_t)remaining;
+    [payload appendBytes:&lastLen length:1];
+    [payload appendData:[uri dataUsingEncoding:NSUTF8StringEncoding]];
+
+    __block BOOL answered = NO;
+    NSString *service = @"spotify.metadata_esperanto.proto.ClassicMetadataService";
+    id call = nil;
+    @try {
+        call = [transport callSingle:service method:@"GetEntity" payload:payload
+            onResponse:^(NSData *answer) {
+                NSString *isrc = nil, *name = nil, *originalTitle = nil;
+                NSInteger duration = 0;
+                @try {
+                    SGExternalMetadataParse(answer, &isrc, &name, &originalTitle, &duration);
+                } @catch (NSException *exception) {
+                    SGLog(@"external: the metadata answer did not parse (%@)", exception.reason ?: @"?");
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (trackURI.length && (isrc.length || name.length))
+                        sgTrackMeta[trackURI] = @{@"isrc": isrc ?: @"", @"name": name ?: @""};
+                    if (!answered) { answered = YES; done(isrc, name); }
+                });
+            }];
+    } @catch (NSException *exception) {
+        SGLog(@"external: the metadata call could not be made (%@)", exception.reason ?: @"?");
+    }
+    if (call) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+            dispatch_get_main_queue(), ^{
+                if (!answered) { answered = YES; done(nil, nil); }
+            });
+    } else if (!answered) {
+        answered = YES;
+        done(nil, nil);
+    }
+}
+
 
 @implementation SGExternalCoordinator {
     NSString *_uri;              // the song the current fetch/takeover belongs to
@@ -1768,9 +1936,27 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     SGExternalAudioFetchEpochBump();
     NSString *title = state.track.trackTitle ?: @"";
     NSString *artist = state.track.artistName ?: @"";
+    NSString *album = [state.track.metadata isKindOfClass:NSDictionary.class]
+        ? state.track.metadata[@"album_title"] : nil;
     NSInteger duration = state.duration > 0 ? (NSInteger)state.duration : 0;
     SGLog(@"external: asking for %@ — %@", title, artist);
-    SGExternalFetchStream(title, artist, @"", @"", duration, SGExternalAudioPreferredQuality(),
+    // the ISRC and the original name come from Spotify's own metadata service; the
+    // chain starts the moment they are known, or at once when they are not
+    NSString *uriForMeta = _uri;
+    __weak typeof(self) weakSelf = self;
+    SGExternalTrackMetaFetch(uriForMeta, ^(NSString *isrc, NSString *metaName) {
+        SGExternalCoordinator *strong = weakSelf;
+        if (!strong || ![strong isCurrentGeneration:generation]) return;
+        if (isrc.length) SGLog(@"external: the track's isrc is %@", isrc);
+        [strong fetchChain:title artist:artist album:album isrc:isrc duration:duration
+            quality:SGExternalAudioPreferredQuality() generation:generation];
+    });
+}
+
+- (void)fetchChain:(NSString *)title artist:(NSString *)artist album:(NSString *)album
+              isrc:(NSString *)isrc duration:(NSInteger)duration quality:(NSInteger)quality
+        generation:(NSUInteger)generation {
+    SGExternalFetchStream(title, artist, album ?: @"", isrc ?: @"", duration, quality,
         ^(SGExternalStream *stream, NSString *error) {
             if (![self isCurrentGeneration:generation]) return;
             if (!stream) {
@@ -1781,7 +1967,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                 return;
             }
             [self->_failedURIs removeObjectForKey:self->_uri];
-            [self probeAndDownload:stream generation:generation attempt:attempt];
+            [self probeAndDownload:stream generation:generation attempt:0];
         });
 }
 
@@ -1955,12 +2141,14 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         }] resume];
 }
 
-@end
-
 // The lyrics' line taps and the scrubber's lands seek Spotify's player through this
 // controller; a seek while the takeover holds moves the file at once (the next report
 // would take a moment, and the drift it leaves is heard).
+@end
+
 static SGExternalCoordinator *sg_coordinator;
+
+// A fetch that waited for Wi-Fi tries again the moment the network becomes affordable.
 
 BOOL SGExternalAudioPlaying(void) {
     return sg_coordinator && [sg_coordinator isPlayingExternally];
@@ -2003,6 +2191,21 @@ void SGExternalAudioSelectQuality(NSInteger quality) {
 - (id)seekTo:(double)position relative:(long long)relative options:(id)options
    creatorTimestampPositionMs:(double)creator {
     [sg_coordinator seekCommand];
+    return %orig;
+}
+%end
+
+// Spotify's own cosmos calls ride this transport; the instance is what the metadata
+// fetch uses (Vitrine DJ's playlist calls prove the door works from the mod's side).
+%hook SPTEsperantoCosmosTransport
+- (id)callSingle:(NSString *)service method:(NSString *)method payload:(NSData *)payload
+      onResponse:(void (^)(NSData *))done {
+    sgCosmosTransport = self;
+    return %orig;
+}
+- (id)callStream:(NSString *)service method:(NSString *)method payload:(NSData *)payload
+          onResponse:(BOOL (^)(NSData *))next {
+    sgCosmosTransport = self;
     return %orig;
 }
 %end
