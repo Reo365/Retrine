@@ -13,7 +13,7 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -DSG_DRIVER=0 \
     -I"$ROOT/tweak/Sources" "$HERE/pcm.m" \
     "$ROOT/tweak/Sources/Shared/ExternalAudio/SGExternalPCM.m" \
-    -framework Foundation -framework UIKit -framework AudioToolbox -o "$OUT/pcm"
+    -framework Foundation -framework UIKit -framework AudioToolbox -framework AVFoundation -framework CoreMedia -o "$OUT/pcm"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -DSG_DRIVER=0 \
     -I"$ROOT/tweak/Sources" "$HERE/quality.m" \

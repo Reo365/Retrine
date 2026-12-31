@@ -45,10 +45,9 @@ static BOOL writeWav(NSString *path, int channels, uint32_t frames, uint32_t dec
     [data appendBytes:&dataSize length:4];
     for (uint32_t i = 0; i < frames; i++) {
         int16_t l = (int16_t)(i & 0x7FFF), r = (int16_t)-(int16_t)(i & 0x7FFF);
-        if (channels == 1) [data appendBytes:&l length:2];
-        else {
-            [data appendBytes:&l length:2];
-            [data appendBytes:&r length:2];
+        for (int c = 0; c < channels; c++) {
+            int16_t sample = c == 0 ? l : c == 1 ? r : 0;
+            [data appendBytes:&sample length:2];
         }
     }
     return [data writeToFile:path atomically:YES];
@@ -69,16 +68,16 @@ int main(void) {
         NSString *dir = NSTemporaryDirectory();
         NSString *wav = [dir stringByAppendingPathComponent:@"sg-pcm-tone.wav"];
         NSString *mono = [dir stringByAppendingPathComponent:@"sg-pcm-mono.wav"];
+        NSString *multi = [dir stringByAppendingPathComponent:@"sg-pcm-six.wav"];
         REQUIRE(writeWav(wav, 2, 16000, 16000));
         REQUIRE(writeWav(mono, 1, 4000, 4000));
+        REQUIRE(writeWav(multi, 6, 8000, 8000));
 
         NSString *reason = nil;
         REQUIRE(SGExternalPCMCanPlay([NSURL fileURLWithPath:wav], &reason));
         reason = nil;
-        REQUIRE(!SGExternalPCMCanPlay([NSURL fileURLWithPath:mono], &reason));
-        REQUIRE(reason.length > 0);
-        reason = nil;
         REQUIRE(!SGExternalPCMCanPlay([NSURL fileURLWithPath:@"/nonexistent/sg-pcm.wav"], &reason));
+        REQUIRE(reason.length > 0);
         REQUIRE(SGExternalPCMPosition() != SGExternalPCMPosition());  // NAN inactive
 
         // A previous selector is restored on stop.
@@ -140,14 +139,42 @@ int main(void) {
         REQUIRE(gSelector == fakePrevious);
         REQUIRE(SGExternalPCMPosition() != SGExternalPCMPosition());
 
-        // A mono file cannot start as a chain source.
+        // A multichannel file ExtAudioFile will not treat as stereo decodes through the
+        // AVAssetReader fallback and downmixes to stereo for the chain.
         error = nil;
-        REQUIRE(!SGExternalPCMStart([NSURL fileURLWithPath:mono], 0.0, 16000, 1.0, &error));
-        REQUIRE(error.length > 0);
+        REQUIRE(SGExternalPCMCanPlay([NSURL fileURLWithPath:multi], &reason));
+        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:multi], 0.0, 16000, 0.5, &error));
+        REQUIRE(SGExternalPCMActive());
+        source = 0;
+        for (int i = 0; i < 8; i++) {
+            render(gSelector, (AudioUnit)(uintptr_t)1, gEpoch, (double)source, 16000, 256, l, r);
+            source += 256;
+        }
+        REQUIRE(isfinite(l[0]) && l[0] != SENTINEL && isfinite(r[0]) && r[0] != SENTINEL);
+        SGExternalPCMSeekTo(0.25);
+        usleep(200000);
+        for (int i = 0; i < 8; i++) {
+            render(gSelector, (AudioUnit)(uintptr_t)1, gEpoch, (double)source, 16000, 256, l, r);
+            source += 256;
+        }
+        REQUIRE(isfinite(l[0]) && l[0] != SENTINEL && isfinite(r[0]) && r[0] != SENTINEL);
+        p = SGExternalPCMPosition();
+        REQUIRE(isfinite(p) && p > 0.25 && p < 0.5);
+        SGExternalPCMStop();
+        REQUIRE(!SGExternalPCMActive());
+
+        // A mono file is downmixed to stereo by the asset reader rather than refused.
+        reason = nil;
+        REQUIRE(SGExternalPCMCanPlay([NSURL fileURLWithPath:mono], &reason));
+        error = nil;
+        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:mono], 0.0, 16000, 0.25, &error));
+        REQUIRE(SGExternalPCMActive());
+        SGExternalPCMStop();
         REQUIRE(!SGExternalPCMActive());
 
         [NSFileManager.defaultManager removeItemAtPath:wav error:nil];
         [NSFileManager.defaultManager removeItemAtPath:mono error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:multi error:nil];
         printf("external-audio pcm: ok\n");
     }
     return 0;
