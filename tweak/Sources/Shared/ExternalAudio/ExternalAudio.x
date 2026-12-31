@@ -420,6 +420,7 @@ static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *
     BOOL _transportScheduled;
     BOOL _spotifyLowered;
     BOOL _pcmMode;               // the file replaces Spotify's mixer output inside the chain
+    BOOL _pcmStartInFlight;      // PCM source open/decoder setup is running on a background queue
     BOOL _pcmCapable;            // the active file can decode to stereo PCM for the chain
     double _pcmRate;             // the client rate the PCM source was built for
     CFAbsoluteTime _pcmRetryAt;  // throttle for restarting the PCM source after a route change
@@ -727,6 +728,9 @@ static void *kItemStatusContext = &kItemStatusContext;
                 if (!stream) {
                     strong->_prefetching = NO;
                     strong->_prefetchUri = nil;
+                    // A prefetch chain failure must not block an on-demand fetch when the
+                    // song actually starts playing. Record it only as a prefetch skip so the
+                    // next prefetch attempt is suppressed, but the real playback still tries.
                     if (nextUri.length) strong->_failedURIs[nextUri] = [NSDate date];
                     SGLog(@"external: prefetch found nothing (%@)", error);
                     [strong handOverFromPrefetch:nextUri];
@@ -1053,6 +1057,7 @@ static void *kItemStatusContext = &kItemStatusContext;
     [self cancelHandoff];
     [self stopPCMSource];
     _pcmCapable = NO;
+    _pcmStartInFlight = NO;
     _pcmRate = 0;
     _pcmRetryAt = 0;
     _pcmSeekGuardUntil = 0;
@@ -1300,6 +1305,7 @@ static void *kItemStatusContext = &kItemStatusContext;
     [self cancelHandoff];
     [self stopPCMSource];
     _pcmCapable = NO;
+    _pcmStartInFlight = NO;
     _pcmRate = 0;
     _pcmRetryAt = 0;
     _pcmSeekGuardUntil = 0;
@@ -1802,42 +1808,61 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         if (!isfinite(pos)) return;
         double target = [strong pcmTargetForPosition:pos];
         if (!isfinite(target)) return;
-        NSString *error = nil;
-        if (!SGExternalPCMStart(strong->_takeoverFile, target, format.mSampleRate,
-                                strong->_fileDuration, &error)) {
-            [timer invalidate];
-            strong->_handoffTimer = nil;
-            BOOL modified = SGSingChangesSound();
-            double speed = state.playbackSpeed;
-            if (isfinite(speed) && fabs(speed) > 0.001 && fabs(speed - 1) > 0.001) modified = YES;
-            if (!modified) {
-                SGLog(@"external: PCM source could not start (%@); using the AVPlayer fallback",
-                    error ?: @"?");
-                strong->_pcmCapable = NO;
-                [strong startHandoffToPlayer:player];
-                return;
+        // The ExtAudioFile / AVAssetReader open inside SGExternalPCMStart blocks the
+        // calling thread. Run it on a background queue so the main thread is not stalled,
+        // then return to the main queue to install the selector and report success.
+        if (strong->_pcmStartInFlight) return;
+        strong->_pcmStartInFlight = YES;
+        __block NSString *pcmError = nil;
+        dispatch_queue_t pcmQueue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+        dispatch_async(pcmQueue, ^{
+            SGExternalCoordinator *inner = weakSelf;
+            BOOL ok = NO;
+            if (inner) {
+                ok = SGExternalPCMStart(inner->_takeoverFile, target, format.mSampleRate,
+                                        inner->_fileDuration, &pcmError);
             }
-            SGLog(@"external: PCM source could not start (%@); Spotify continues", error ?: @"?");
-            SGExternalAudioSetStatus(@"External: chain playback unavailable");
-            strong->_gaveUp = YES;
-            [strong endTakeoverQuick:NO];
-            return;
-        }
-        [timer invalidate];
-        strong->_handoffTimer = nil;
-        strong->_pcmMode = YES;
-        strong->_pcmRate = format.mSampleRate;
-        strong->_spotifyLowered = NO;
-        strong->_pcmSeekGuardUntil = CFAbsoluteTimeGetCurrent() + 0.5;
-        strong->_pcmHavePosition = NO;
-        strong->_pcmDriftStrikes = 0;
-        [strong reportActivePlaybackSuccess];
-        if (strong->_spotifyGain != 1.0f) [strong fadeSpotifyGainTo:1 duration:kSGHandoffFade];
-        player.volume = 0;
-        if (player.rate != 0) [player pause];
-        SGExternalAudioSetStatus(@"External: chain playback started");
-        SGLog(@"external: PCM handoff at %.2f s (%.0f Hz); Sing, speed and effects see the file",
-            target, format.mSampleRate);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGExternalCoordinator *s = weakSelf;
+                if (!s || s->_handoffTimer != timer) {
+                    if (inner) inner->_pcmStartInFlight = NO;
+                    return;
+                }
+                s->_pcmStartInFlight = NO;
+                if (!ok) {
+                    BOOL modified = SGSingChangesSound();
+                    double speed = state.playbackSpeed;
+                    if (isfinite(speed) && fabs(speed) > 0.001 && fabs(speed - 1) > 0.001) modified = YES;
+                    if (!modified) {
+                        SGLog(@"external: PCM source could not start (%@); using the AVPlayer fallback",
+                            pcmError ?: @"?");
+                        s->_pcmCapable = NO;
+                        [s startHandoffToPlayer:player];
+                        return;
+                    }
+                    SGLog(@"external: PCM source could not start (%@); Spotify continues", pcmError ?: @"?");
+                    SGExternalAudioSetStatus(@"External: chain playback unavailable");
+                    s->_gaveUp = YES;
+                    [s endTakeoverQuick:NO];
+                    return;
+                }
+                [timer invalidate];
+                strong->_handoffTimer = nil;
+                strong->_pcmMode = YES;
+                strong->_pcmRate = format.mSampleRate;
+                strong->_spotifyLowered = NO;
+                strong->_pcmSeekGuardUntil = CFAbsoluteTimeGetCurrent() + 0.5;
+                strong->_pcmHavePosition = NO;
+                strong->_pcmDriftStrikes = 0;
+                [strong reportActivePlaybackSuccess];
+                if (strong->_spotifyGain != 1.0f) [strong fadeSpotifyGainTo:1 duration:kSGHandoffFade];
+                player.volume = 0;
+                if (player.rate != 0) [player pause];
+                SGExternalAudioSetStatus(@"External: chain playback started");
+                SGLog(@"external: PCM handoff at %.2f s (%.0f Hz); Sing, speed and effects see the file",
+                    target, format.mSampleRate);
+            });
+        });
     }];
     [NSRunLoop.mainRunLoop addTimer:_handoffTimer forMode:NSRunLoopCommonModes];
 }
@@ -2618,10 +2643,9 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     }
     NSDate *lastEmpty = _failedURIs[_uri];
     if (lastEmpty && -[lastEmpty timeIntervalSinceNow] < kSGEmptyTrackTTL) {
-        _fetching = NO;
-        _gaveUp = YES;
-        SGExternalAudioSetStatus(@"External audio: nothing found for this song recently");
-        return;
+        // The song came up empty on a previous prefetch or fetch attempt, but the listener
+        // is playing it now — retry the on-demand fetch instead of giving up entirely.
+        SGLog(@"external: %@ came up empty recently; retrying on-demand fetch", _uri);
     }
     _fetching = YES;
     SGExternalAudioSetStatus(@"Track API: starting lookup");
