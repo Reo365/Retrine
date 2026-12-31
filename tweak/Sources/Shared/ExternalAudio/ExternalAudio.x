@@ -1174,9 +1174,30 @@ static void *kItemStatusContext = &kItemStatusContext;
         object:_player.currentItem queue:NSOperationQueue.mainQueue
         usingBlock:^(NSNotification *note) {
             if (!self->_takenOver) return;
+            SPTPlayerState *state = SGPlayerState();
+            double position = state ? SGSingSourcePosition(state) : 0;
+            double trackSeconds = state ? state.duration : 0;
+            double fileSeconds = self->_fileDuration;
+            // A file shorter than the Spotify track (a different master or a truncated
+            // transcript) ends while the song still has minutes left: that is not the
+            // end of the song, it is a bad file to replace, not to leave Spotify on.
+            BOOL early = trackSeconds > 5.0
+                && ((fileSeconds > 0 && fileSeconds < trackSeconds - 2.5)
+                    || (fileSeconds <= 0 && position > 2.0 && position < trackSeconds - 2.5));
             SGExternalAudioSetStatus([NSString stringWithFormat:
-                @"AVPlayer: file ended at %.1f s", self->_fileDuration]);
-            SGLog(@"external: the file ended; Spotify finishes the song");
+                @"AVPlayer: file ended at %.1f s (track %.1f s)", fileSeconds, trackSeconds]);
+            SGLog(@"external: the file ended at %.1f s of %.1f s (%@); %@",
+                fileSeconds, trackSeconds, early ? @"early" : @"track end",
+                early ? @"asking for another source" : @"Spotify finishes the song");
+            if (early) {
+                NSString *source = [self activeSource];
+                [self discardCurrentCacheEntry];
+                self->_gaveUp = YES;
+                [self endTakeover];
+                if (![self retryCurrentSongWithoutSource:source])
+                    SGLog(@"external: the early file was not replaced; Spotify finishes the song");
+                return;
+            }
             self->_gaveUp = YES;
             [self endTakeover];
         }];
@@ -1922,22 +1943,31 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     SGLog(@"external: the file failed (%@, %@ %ld%@, %@); Spotify resumes",
         failure.localizedDescription ?: @"?", failure.domain ?: @"?", (long)failure.code,
         extra, failure.localizedFailureReason ?: @"-");
-    NSString *source = nil;
-    if (_activeCacheKey.length) {
-        NSArray<NSString *> *parts = [_activeCacheKey componentsSeparatedByString:@"|"];
-        if (parts.count) source = parts.firstObject;
-    }
+    NSString *source = [self activeSource];
     [self discardCurrentCacheEntry];
     _gaveUp = YES;
     [self endTakeover];
-    if (_playbackFailures >= 2) return;
+    [self retryCurrentSongWithoutSource:source];
+}
+
+// Which source produced the active entry: the key starts with its name.
+- (NSString *)activeSource {
+    if (!_activeCacheKey.length) return nil;
+    NSArray<NSString *> *parts = [_activeCacheKey componentsSeparatedByString:@"|"];
+    return parts.count ? parts.firstObject : nil;
+}
+
+// The current file is unusable (failed or too short): ask again without the source it
+// came from, up to twice, before letting Spotify keep the song.
+- (BOOL)retryCurrentSongWithoutSource:(NSString *)source {
+    if (_playbackFailures >= 2) return NO;
     SPTPlayerState *state = SGPlayerState();
-    if (!state || state.isPaused || !state.isPlaying) return;
-    if (![SGURIString(state.track.URI) isEqualToString:_uri]) return;
-    if (!SGHidden(SGKeyExternalAudio)) return;
+    if (!state || state.isPaused || !state.isPlaying) return NO;
+    if (![SGURIString(state.track.URI) isEqualToString:_uri]) return NO;
+    if (!SGHidden(SGKeyExternalAudio)) return NO;
     double playbackSpeed = state.playbackSpeed;
     if ((isfinite(playbackSpeed) && fabs(playbackSpeed) > 0.001 && fabs(playbackSpeed - 1) > 0.001)
-        || SGSingChangesSound() || SGFlag(SGKeyLossless, NO)) return;
+        || SGSingChangesSound() || SGFlag(SGKeyLossless, NO)) return NO;
     _playbackFailures++;
     _excludedSource = source.length ? [source copy] : nil;
     _gaveUp = NO;
@@ -1946,6 +1976,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     SGLog(@"external: retrying the song without %@ (attempt %ld)",
         source ?: @"?", (long)_playbackFailures);
     [self fetchAndTakeOver:state attempt:(int)_playbackFailures];
+    return YES;
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
@@ -1968,6 +1999,30 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     _fileDuration = CMTimeGetSeconds(_player.currentItem.duration);
     if (!isfinite(_fileDuration) || _fileDuration <= 0) _fileDuration = 0;
     AVPlayer *player = _player;
+    // A file whose own length is well short of the Spotify track is a different master
+    // (or a truncated transcript): reject it before it plays, and ask the other source.
+    SPTPlayerState *lengthState = SGPlayerState();
+    double expectedSeconds = lengthState && lengthState.duration > 0 ? lengthState.duration : 0;
+    if (expectedSeconds > 5.0 && _fileDuration > 0
+        && _fileDuration < expectedSeconds - 2.5) {
+        SGLog(@"external: the file is %.1f s for a %.1f s track; asking for another source",
+            _fileDuration, expectedSeconds);
+        SGExternalAudioSetStatus([NSString stringWithFormat:
+            @"AVPlayer: file too short (%.1f s of %.1f s)", _fileDuration, expectedSeconds]);
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGExternalCoordinator *strong = weakSelf;
+            if (!strong || !strong->_takenOver || !strong->_pendingSeek
+                || strong->_player != player) return;
+            NSString *source = [strong activeSource];
+            [strong discardCurrentCacheEntry];
+            strong->_gaveUp = YES;
+            [strong endTakeover];
+            if (![strong retryCurrentSongWithoutSource:source])
+                SGLog(@"external: the short file was not replaced; Spotify continues");
+        });
+        return;
+    }
     _seekInFlight = YES;
     [self positionReadyItem:player attempts:0 completion:^(BOOL ok) {
         if (!self->_takenOver || self->_player != player) return;
