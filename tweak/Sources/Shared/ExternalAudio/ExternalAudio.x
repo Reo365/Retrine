@@ -40,6 +40,9 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
 static const NSUInteger kSGCacheByteCap = (NSUInteger)1536 * 1024 * 1024;
 // Whether the network is not the metered kind, kept current by the path monitor.
 static BOOL sgExternalNotExpensive = YES;
+// After a manual clear the prefetch holds off for a while, so the emptied state is
+// not undone behind the listener's back the moment the next song starts.
+static NSDate *sgCacheClearGrace;
 // A song that came up empty is not asked for again for a while — a replay, a scrub to
 // the start or a repeat-one must not send the whole ladder out for a known nothing.
 static const NSTimeInterval kSGEmptyTrackTTL = 10 * 60;
@@ -541,8 +544,12 @@ static void *kItemStatusContext = &kItemStatusContext;
         [NSFileManager.defaultManager removeItemAtURL:_takeoverFile error:nil];
         _takeoverFile = nil;
     }
-    SGExternalAudioSetStatus(@"Cache: cleared");
-    SGLog(@"external: the cache is cleared (%lu entries, %llu bytes)", (unsigned long)count, bytes);
+    SGExternalAudioSetStatus([NSString stringWithFormat:@"Cache: cleared (%lu entries, %.0f MB)",
+        (unsigned long)count, bytes / 1024.0 / 1024.0]);
+    SGLog(@"external: the cache is cleared (%lu entries, %llu bytes)",
+        (unsigned long)count, bytes);
+    // the prefetch holds off for a while, so the cleared state stays visible
+    sgCacheClearGrace = [NSDate dateWithTimeIntervalSinceNow:90];
 }
 
 - (void)discardCurrentCacheEntry {
@@ -584,6 +591,8 @@ static void *kItemStatusContext = &kItemStatusContext;
     if (_prefetching || _fetching) return;
     if (!SGInt(SGKeyExternalAudioPrefetch, 1)) return;
     if (SGInt(SGKeyExternalAudioWiFiOnly, 1) && !sgExternalNotExpensive) return;
+    NSDate *grace = sgCacheClearGrace;
+    if (grace && [grace timeIntervalSinceDate:NSDate.date] > 0) return;   // just cleared
     SPTPlayerState *state = SGPlayerState();
     if (!state || state.isPaused || !state.isPlaying) return;
     NSString *uri = SGURIString(state.track.URI);
