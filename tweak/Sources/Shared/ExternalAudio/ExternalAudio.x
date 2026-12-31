@@ -378,9 +378,7 @@ static void SGExternalTrackMetaFetch(NSString *trackURI, void (^done)(NSString *
     double _flacSeconds;         // the file's own sample count over its rate
     BOOL _prefetching;           // the next track is being fetched for the cache
     NSString *_prefetchUri;      // the song the prefetch is bringing down
-    NSString *_backgroundUri;    // the streamed song whose cache copy is downloading
-    NSInteger _backgroundQuality;
-    BOOL _mediaRemote;           // the playing item comes from the network
+
     NSMutableDictionary<NSString *, NSDate *> *_failedURIs;   // what recently came up empty
     SGAudioTier _takeoverTier;
     BOOL _swapping;              // moving between two external files without dropping to Spotify
@@ -989,9 +987,8 @@ static void *kItemStatusContext = &kItemStatusContext;
     }
 }
 
-// The takeover works for a local cache file and for a remote stream alike: a remote
-// item's format comes from the stream's codec (the lead compensates the FLAC
-// pipeline's skew the same way), a local file's from its own bytes.
+// The takeover works for a local cache file: the format is read from the file's
+// own bytes (the content sniff), the codec argument kept for callers that know it.
 - (void)takeOverMedia:(NSURL *)media codec:(NSString *)codec tier:(SGAudioTier)tier
               cacheKey:(NSString *)cacheKey {
     [self cancelHandoff];
@@ -1008,35 +1005,29 @@ static void *kItemStatusContext = &kItemStatusContext;
     BOOL paused = state.isPaused || !state.isPlaying;
     double position = state ? SGSingSourcePosition(state) : 0;
     if (position < 0) position = 0;
-    _mediaRemote = ![media isFileURL];
     _player = [AVPlayer playerWithURL:media];
     _player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
-    _fileIsFlac = NO;
+    // A native FLAC file does not ride the pipeline the MP4 containers do — the lead
+    // compensates its skew — so the format is read from the file itself rather than
+    // the name: a source's codec label or a cache entry's extension has drifted before.
+    // STREAMINFO, right behind the header, also names the file's own clock for the log:
+    // a length off the Spotify track's is a different master, a matching one leaves the
+    // pipeline skew as the only offset.
+    NSData *flacHead = [NSData dataWithContentsOfFile:media.path
+        options:NSDataReadingMappedIfSafe error:nil];
+    _fileIsFlac = flacHead.length >= 26 && memcmp(flacHead.bytes, "fLaC", 4) == 0;
     _flacRate = 0;
     _flacSeconds = 0;
-    if (_mediaRemote) {
-        _fileIsFlac = codec.length && [codec caseInsensitiveCompare:@"flac"] == NSOrderedSame;
-    } else {
-        // A native FLAC file does not ride the pipeline the MP4 containers do — the lead
-        // compensates its skew — so the format is read from the file itself rather than
-        // the name: a source's codec label or a cache entry's extension has drifted
-        // before. STREAMINFO, right behind the header, also names the file's own clock
-        // for the log: a length off the Spotify track's is a different master, a
-        // matching one leaves the pipeline skew as the only offset.
-        NSData *flacHead = [NSData dataWithContentsOfFile:media.path
-            options:NSDataReadingMappedIfSafe error:nil];
-        _fileIsFlac = flacHead.length >= 26 && memcmp(flacHead.bytes, "fLaC", 4) == 0;
-        if (_fileIsFlac) {
-            const unsigned char *b = flacHead.bytes;
-            NSInteger rate = (b[18] << 12) | (b[19] << 4) | (b[20] >> 4);
-            NSInteger block = (b[10] << 8) | b[11];
-            long long total = ((long long)(b[21] & 0x0F) << 32) | ((long long)b[22] << 24)
-                | ((long long)b[23] << 16) | ((long long)b[24] << 8) | b[25];
-            _flacRate = rate;
-            _flacSeconds = rate > 0 ? (double)total / rate : 0.0;
-            SGLog(@"external: the FLAC decodes at %ld Hz, %ld-sample blocks, %lld samples (%.1f s)",
-                (long)rate, (long)block, total, _flacSeconds);
-        }
+    if (_fileIsFlac) {
+        const unsigned char *b = flacHead.bytes;
+        NSInteger rate = (b[18] << 12) | (b[19] << 4) | (b[20] >> 4);
+        NSInteger block = (b[10] << 8) | b[11];
+        long long total = ((long long)(b[21] & 0x0F) << 32) | ((long long)b[22] << 24)
+            | ((long long)b[23] << 16) | ((long long)b[24] << 8) | b[25];
+        _flacRate = rate;
+        _flacSeconds = rate > 0 ? (double)total / rate : 0.0;
+        SGLog(@"external: the FLAC decodes at %ld Hz, %ld-sample blocks, %lld samples (%.1f s)",
+            (long)rate, (long)block, total, _flacSeconds);
     }
     _fileDuration = CMTimeGetSeconds(_player.currentItem.duration);  // NaN until the item loads
     // A seek on an item that is not ready yet is dropped, which played songs from the
@@ -1307,7 +1298,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     // The drift seen once the clock advances is exactly the prediction's error.
     __block double delayPrediction = 0.06;
     __block BOOL usedPrediction = NO;
-    __block CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + (_mediaRemote ? 6.0 : 3.0);
+    __block CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 3.0;
     __weak typeof(self) weakSelf = self;
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.01 repeats:YES block:^(NSTimer *t) {
         SGExternalCoordinator *strong = weakSelf;
@@ -1986,12 +1977,6 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         SGExternalAudioSetStatus(@"External audio: prefetch in flight");
         return;
     }
-    // A streamed song's cache copy is still coming down: the stream plays meanwhile.
-    if (_backgroundUri && [_backgroundUri isEqualToString:_uri]) {
-        _fetching = NO;
-        SGExternalAudioSetStatus(@"External audio: the cache copy is downloading");
-        return;
-    }
     NSDate *lastEmpty = _failedURIs[_uri];
     if (lastEmpty && -[lastEmpty timeIntervalSinceNow] < kSGEmptyTrackTTL) {
         _fetching = NO;
@@ -2036,71 +2021,8 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                 return;
             }
             [self->_failedURIs removeObjectForKey:self->_uri];
-            // A direct unsealed URL (zarz's Tidal/Qobuz links, geeked's plain items)
-            // plays straight from the network: the audio starts the moment the ladder
-            // resolves, and the copy for the cache comes down behind it. Sealed items
-            // and local files keep the download paths.
-            if (!stream.encryption) {
-                [self streamAndCache:stream generation:generation];
-                return;
-            }
             [self probeAndDownload:stream generation:generation attempt:0];
         });
-}
-
-// Plays the resolved URL straight from the network and lets the cache copy come down
-// behind it: the audio starts while the download is still going.
-- (void)streamAndCache:(SGExternalStream *)stream generation:(NSUInteger)generation {
-    _fetching = NO;
-    _backgroundUri = _uri;
-    SGExternalAudioSetStatus([NSString stringWithFormat:@"Media: streaming (%@)",
-        stream.quality ?: @""]);
-    SGLog(@"external: streaming from %@", stream.url.host ?: @"?");
-    [self replacePlaybackWithMedia:stream.url codec:stream.codec
-        tier:SGExternalTierForQuality(stream.quality) cacheKey:nil];
-    [self cacheCopyFor:stream generation:generation];
-}
-
-// The background copy of a streamed song: lands in the cache for the next replay.
-- (void)cacheCopyFor:(SGExternalStream *)stream generation:(NSUInteger)generation {
-    NSString *source = stream.source.length ? stream.source : @"geeked";
-    NSString *uri = _uri;
-    NSURL *file = [self cacheFileForURI:uri codec:stream.codec source:source];
-    __weak typeof(self) weakSelf = self;
-    [[[self downloadSessionForStream:stream] downloadTaskWithURL:stream.url
-        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *err) {
-            NSInteger status = ((NSHTTPURLResponse *)response).statusCode ?: -1;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                SGExternalCoordinator *strong = weakSelf;
-                if (!strong) return;
-                strong->_backgroundUri = nil;
-                if (status != 200 && status != 206) {
-                    SGLog(@"external: the cache copy answered %ld", (long)status);
-                    return;
-                }
-                NSError *error = nil;
-                [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-                NSURL *playable = nil;
-                if ([NSFileManager.defaultManager moveItemAtURL:location toURL:file error:&error])
-                    playable = SGExternalFlacRenamed(SGExternalFlacNormalized(stream, file));
-                if (!playable) {
-                    SGLog(@"external: the cache copy did not land (%@)",
-                        error.localizedDescription ?: @"?");
-                    return;
-                }
-                NSString *cacheKey = [strong cacheKeyForURI:uri source:source];
-                SGAudioTier tier = SGExternalTierForQuality(stream.quality);
-                [strong storeCacheEntry:@{
-                    @"file": playable,
-                    @"quality": stream.quality ?: @"",
-                    @"source": source,
-                    @"tier": @(tier)
-                } forKey:cacheKey];
-                SGLog(@"external: the cache copy landed (%@, %lu bytes)", stream.quality ?: @"",
-                    (unsigned long)[[NSFileManager.defaultManager attributesOfItemAtPath:
-                        playable.path error:nil][NSFileSize] unsignedLongValue]);
-            });
-        }] resume];
 }
 
 // Geeked keeps the coordinator's shared session; zarz media rides its own
