@@ -91,7 +91,7 @@ static const double kSGSyncForcedTolerance = 0.004;
 // Handover lines the silent, rolling file up to the lead by seeking while muted, adding the
 // measured seek stall to each target so retries converge, then crossfades at native rate.
 static const double kSGHandoffTolerance = 0.012;
-static const int kSGHandoffAligns = 5;
+static const int kSGHandoffAligns = 8;
 static const double kSGSeekLeadGuess = 0.02;
 
 // A FLAC payload that landed under an .mp4 name is renamed by content, so the cache and
@@ -1298,7 +1298,9 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     // The drift seen once the clock advances is exactly the prediction's error.
     __block double delayPrediction = 0.06;
     __block BOOL usedPrediction = NO;
-    __block CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 3.0;
+    // the FLAC startup transient (the first buffer fill) and its seek stalls need
+    // more room than an AAC item: six seconds before the handoff gives up
+    __block CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 6.0;
     __weak typeof(self) weakSelf = self;
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.01 repeats:YES block:^(NSTimer *t) {
         SGExternalCoordinator *strong = weakSelf;
@@ -1378,7 +1380,10 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                     }];
                 return;
             }
-            if (fabs(drift) > 0.03) {
+            if (fabs(drift) > 0.3) {
+                // the aligns are spent and the file still runs a third of a second off:
+                // FLAC seeks stall unpredictably, and chasing the residual longer has
+                // not converged — hand the sound back rather than drift the song
                 [t invalidate];
                 strong->_handoffTimer = nil;
                 SGLog(@"external: handover stayed %.0f ms off; Spotify continues", fabs(drift) * 1000.0);
@@ -1387,6 +1392,10 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
                 [strong endTakeoverQuick:NO];
                 return;
             }
+            // between the 12 ms window and the 0.3 s bound: crossfade in with the
+            // residual — the takeover survives and the listener keeps the quality
+            if (fabs(drift) > 0.03)
+                SGLog(@"external: handover accepted at %.0f ms off", fabs(drift) * 1000.0);
         }
         [t invalidate];
         strong->_handoffTimer = nil;
