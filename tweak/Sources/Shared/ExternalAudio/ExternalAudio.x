@@ -1744,7 +1744,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
     SGExternalPCMStop();
     NSString *error = nil;
     if (SGExternalPCMStart(_takeoverFile, target, format.mSampleRate, _fileDuration,
-                           &error)) {
+                           self->_spotifyGain, &error)) {
         _pcmRate = format.mSampleRate;
         _pcmRetryAt = 0;
         _pcmSeekGuardUntil = CFAbsoluteTimeGetCurrent() + 0.5;
@@ -1808,7 +1808,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
         if (!isfinite(target)) return;
         NSString *error = nil;
         if (!SGExternalPCMStart(strong->_takeoverFile, target, format.mSampleRate,
-                                strong->_fileDuration, &error)) {
+                                strong->_fileDuration, strong->_spotifyGain, &error)) {
             [timer invalidate];
             strong->_handoffTimer = nil;
             BOOL modified = SGSingChangesSound();
