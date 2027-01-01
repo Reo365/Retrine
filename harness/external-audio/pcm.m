@@ -99,8 +99,8 @@ int main(void) {
             source += 256;
         }
         // Chunk 7 starts at file frame 4000 + 1792, past the 480-frame fade.
-        // WAV is 'other' format, so it gets the 0.7 format gain.
-        float wantL = (float)(4000 + 1792) / 32768.0f * 0.7f;
+        // WAV is 'other' format, so it gets the 0.9 format gain.
+        float wantL = (float)(4000 + 1792) / 32768.0f * 0.9f;
         REQUIRE(fabsf(l[0] - wantL) < 1.5f / 32768.0f);
         REQUIRE(fabsf(r[0] + wantL) < 1.5f / 32768.0f);
 
@@ -116,7 +116,7 @@ int main(void) {
             render(gSelector, (AudioUnit)(uintptr_t)1, gEpoch, (double)source, 16000, 256, l, r);
             source += 256;
         }
-        wantL = (float)(8000 + 1792) / 32768.0f * 0.7f;
+        wantL = (float)(8000 + 1792) / 32768.0f * 0.9f;
         REQUIRE(fabsf(l[0] - wantL) < 1.5f / 32768.0f);
         REQUIRE(fabsf(r[0] + wantL) < 1.5f / 32768.0f);
         p = SGExternalPCMPosition();
@@ -131,7 +131,7 @@ int main(void) {
             render(gSelector, (AudioUnit)(uintptr_t)1, gEpoch, (double)source, 16000, 256, l, r);
             source += 256;
         }
-        wantL = (float)(nextFile + 1792) / 32768.0f * 0.7f;
+        wantL = (float)(nextFile + 1792) / 32768.0f * 0.9f;
         REQUIRE(fabsf(l[0] - wantL) < 1.5f / 32768.0f);
 
         // Stopping restores the previous selector and releases the session.

@@ -457,13 +457,13 @@ BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
     float formatGain = 1.0f;
     if (source.mFormatID == (UInt32)0x61632D33 /* 'ac-3' */
         || source.mFormatID == (UInt32)0x65616333 /* 'eac3' */) {
-        formatGain = 1.3f;   // ~+2.3 dB for Dolby
+        formatGain = 1.15f;  // ~+1.2 dB for Dolby, slight boost only
     } else {
-        formatGain = 0.7f;   // ~-3 dB for FLAC and others
+        formatGain = 0.9f;   // ~-0.9 dB for FLAC and others, slight cut only
     }
     float gain = volume * formatGain;
     if (!isfinite(gain) || gain < 0) gain = 0;
-    if (gain > 1.3f) gain = 1.3f;
+    if (gain > 1.15f) gain = 1.15f;
     uint64_t startFrame = (uint64_t)llround(positionSeconds * rate);
     if (startFrame >= total) startFrame = total - 1;
     SGExternalPCMSession *s = calloc(1, sizeof *s);
