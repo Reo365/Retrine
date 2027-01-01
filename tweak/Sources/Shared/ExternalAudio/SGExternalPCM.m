@@ -23,7 +23,6 @@ typedef struct SGExternalPCMSession {
     double rate;
     double fileRate;
     uint64_t totalFrames;
-    float volume;             // output volume gain applied to the file (0..1)
     float *left;
     float *right;
     pthread_t thread;
@@ -292,18 +291,13 @@ static void sgExternalSelector(AudioUnit output, uint64_t epoch, double sourceFr
     if (at >= start && at <= end && frames <= end - at && frames <= SG_EXT_PCM_RING) {
         float *outL = data->mBuffers[0].mData, *outR = data->mBuffers[1].mData;
         uint64_t slot = at % SG_EXT_PCM_RING;
-        float gain = s->volume;
         if (!sgRenderFade) {
             UInt32 first = (UInt32)MIN((uint64_t)frames, (uint64_t)SG_EXT_PCM_RING - slot);
-            for (UInt32 i = 0; i < first; ++i) {
-                outL[i] = (s->left + slot)[i] * gain;
-                outR[i] = (s->right + slot)[i] * gain;
-            }
+            memcpy(outL, s->left + slot, first * sizeof(float));
+            memcpy(outR, s->right + slot, first * sizeof(float));
             if (frames > first) {
-                for (UInt32 i = 0; i < frames - first; ++i) {
-                    outL[first + i] = s->left[i] * gain;
-                    outR[first + i] = s->right[i] * gain;
-                }
+                memcpy(outL + first, s->left, (frames - first) * sizeof(float));
+                memcpy(outR + first, s->right, (frames - first) * sizeof(float));
             }
         } else {
             const float *sl = s->left, *sr = s->right;
@@ -311,8 +305,8 @@ static void sgExternalSelector(AudioUnit output, uint64_t epoch, double sourceFr
                 uint64_t pos = (slot + i) % SG_EXT_PCM_RING;
                 float wet = sgRenderFade > i
                     ? 1.0f - (float)(sgRenderFade - i) / (float)sgRenderFadeTotal : 1.0f;
-                outL[i] = outL[i] * (1.0f - wet) + sl[pos] * wet * gain;
-                outR[i] = outR[i] * (1.0f - wet) + sr[pos] * wet * gain;
+                outL[i] = outL[i] * (1.0f - wet) + sl[pos] * wet;
+                outR[i] = outR[i] * (1.0f - wet) + sr[pos] * wet;
             }
             sgRenderFade = frames >= sgRenderFade ? 0 : sgRenderFade - frames;
         }
@@ -405,8 +399,7 @@ BOOL SGExternalPCMCanPlay(NSURL *file, NSString **reason) {
 }
 
 BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
-                        double durationSeconds, double volume,
-                        NSString **error) {
+                        double durationSeconds, NSString **error) {
     pthread_mutex_lock(&sgControl);
     stopLocked();
     if (!file.isFileURL || !isfinite(rate) || rate < 8000 || rate > 192000) {
@@ -452,10 +445,6 @@ BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
     if (!isfinite(positionSeconds) || positionSeconds < 0) positionSeconds = 0;
     if (durationSeconds > 0 && positionSeconds > durationSeconds)
         positionSeconds = durationSeconds;
-    // Volume gain clamped to 0..1 so a quiet external file never clips the chain output.
-    float gain = volume;
-    if (!isfinite(gain) || gain < 0) gain = 0;
-    if (gain > 1) gain = 1;
     uint64_t startFrame = (uint64_t)llround(positionSeconds * rate);
     if (startFrame >= total) startFrame = total - 1;
     SGExternalPCMSession *s = calloc(1, sizeof *s);
@@ -468,7 +457,6 @@ BOOL SGExternalPCMStart(NSURL *file, double positionSeconds, double rate,
     s->file = f;
     s->rate = rate;
     s->fileRate = source.mSampleRate;
-    s->volume = gain;
     s->totalFrames = total;
     s->left = calloc(SG_EXT_PCM_RING, sizeof(float));
     s->right = calloc(SG_EXT_PCM_RING, sizeof(float));

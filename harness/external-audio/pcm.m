@@ -84,7 +84,7 @@ int main(void) {
         SGPlayerSetSourceSelector(fakePrevious);
         REQUIRE(gSelector == fakePrevious);
         NSString *error = nil;
-        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:wav], 0.25, 16000, 1.0, 1.0, &error));
+        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:wav], 0.25, 16000, 1.0, &error));
         REQUIRE(SGExternalPCMActive());
         REQUIRE(gSelector != NULL && gSelector != fakePrevious && gActive);
         double p = SGExternalPCMPosition();
@@ -143,7 +143,7 @@ int main(void) {
         // AVAssetReader fallback and downmixes to stereo for the chain.
         error = nil;
         REQUIRE(SGExternalPCMCanPlay([NSURL fileURLWithPath:multi], &reason));
-        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:multi], 0.0, 16000, 0.5, 1.0, &error));
+        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:multi], 0.0, 16000, 0.5, &error));
         REQUIRE(SGExternalPCMActive());
         // The AVAssetReader path opens asynchronously; the selector fades in once its ring fills.
         usleep(200000);
@@ -169,7 +169,7 @@ int main(void) {
         reason = nil;
         REQUIRE(SGExternalPCMCanPlay([NSURL fileURLWithPath:mono], &reason));
         error = nil;
-        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:mono], 0.0, 16000, 0.25, 1.0, &error));
+        REQUIRE(SGExternalPCMStart([NSURL fileURLWithPath:mono], 0.0, 16000, 0.25, &error));
         REQUIRE(SGExternalPCMActive());
         SGExternalPCMStop();
         REQUIRE(!SGExternalPCMActive());
