@@ -41,6 +41,10 @@ static SGAudioTier SGExternalTierForQuality(NSString *quality) {
 // defaults, and an LRU bound in bytes. A replayed song (and a prefetched next track)
 // skips the lookup and the download even after a relaunch.
 static const NSUInteger kSGCacheByteCap = (NSUInteger)1536 * 1024 * 1024;
+// The native FLAC wrapper's STREAMINFO/seek table was rebuilt with fixed header offsets
+// before the UTF-8 frame-number shift was honoured. Cached FLAC files from that build
+// carry a wrong length and seek table; they are dropped once rather than replayed.
+static const NSInteger kSGExternalFlacCacheVersion = 2;
 // Whether the network is not the metered kind, kept current by the path monitor.
 static BOOL sgExternalNotExpensive = YES;
 // Whether the network asks to be treated as constrained (Low Data Mode / hotspot).
@@ -488,6 +492,10 @@ static void *kItemStatusContext = &kItemStatusContext;
         NSString *path = [entry[@"path"] isKindOfClass:NSString.class] ? entry[@"path"] : nil;
         if (!key.length || !path.length) continue;
         if (![NSFileManager.defaultManager fileExistsAtPath:path]) continue;
+        if ([[path.pathExtension lowercaseString] isEqualToString:@"flac"]
+            && !([entry[@"flacVersion"] isKindOfClass:NSNumber.class]
+                && [entry[@"flacVersion"] integerValue] >= kSGExternalFlacCacheVersion))
+            continue;
         NSMutableDictionary *restored = [entry mutableCopy];
         restored[@"file"] = [NSURL fileURLWithPath:path];
         _sessionCache[key] = restored;
@@ -536,6 +544,8 @@ static void *kItemStatusContext = &kItemStatusContext;
                 ? entry[@"tier"] : @(SGAudioTierNone),
             @"bytes": @(bytes),
             @"used": [NSDate date],
+            @"flacVersion": [entry[@"flacVersion"] isKindOfClass:NSNumber.class]
+                ? entry[@"flacVersion"] : @0,
         }];
     }
     while (total > kSGCacheByteCap && _cacheOrder.count > 1) {
@@ -612,7 +622,10 @@ static void *kItemStatusContext = &kItemStatusContext;
     NSURL *oldFile = [previous[@"file"] isKindOfClass:NSURL.class] ? previous[@"file"] : nil;
     NSURL *newFile = [entry[@"file"] isKindOfClass:NSURL.class] ? entry[@"file"] : nil;
     if (oldFile && newFile && ![oldFile isEqual:newFile]) [self retireFile:oldFile];
-    _sessionCache[key] = entry;
+    NSMutableDictionary *stored = [entry mutableCopy];
+    if ([[newFile.pathExtension lowercaseString] isEqualToString:@"flac"])
+        stored[@"flacVersion"] = @(kSGExternalFlacCacheVersion);
+    _sessionCache[key] = stored;
     [_cacheOrder removeObject:key];
     [_cacheOrder addObject:key];
     [self persistCacheIndex];

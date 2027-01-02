@@ -230,12 +230,32 @@ typedef struct {
     uint64_t frames;
 } SGFLACStreamInfo;
 
-static uint32_t SGFLACBlockSize(uint32_t code, const uint8_t *header) {
+// How many continuation bytes follow the first byte of the UTF-8-coded frame/sample
+// number at header[4]. NSUIntegerMax marks an invalid lead byte. The optional block-size
+// and sample-rate fields sit after the whole number, so their offsets depend on it.
+static NSUInteger SGFLACNumberExtra(uint8_t number) {
+    if (number < 0x80) return 0;
+    if (number < 0xc0) return NSUIntegerMax;
+    if (number < 0xe0) return 1;
+    if (number < 0xf0) return 2;
+    if (number < 0xf8) return 3;
+    if (number < 0xfc) return 4;
+    if (number < 0xfe) return 5;
+    if (number == 0xfe) return 6;
+    return NSUIntegerMax;
+}
+
+static uint32_t SGFLACBlockSize(uint32_t code, const uint8_t *header, NSUInteger available) {
     if (code == 1) return 192;
     if (code >= 2 && code <= 5) return 576u << (code - 2);
     if (code >= 8 && code <= 15) return 256u << (code - 8);
-    if (code == 6) return (uint32_t)header[5] + 1;
-    if (code == 7) return ((uint32_t)header[5] << 8 | header[6]) + 1;
+    NSUInteger extra = SGFLACNumberExtra(header[4]);
+    if (extra == NSUIntegerMax) return 0;
+    NSUInteger at = 5 + extra;
+    if (code == 6) return at < available ? (uint32_t)header[at] + 1 : 0;
+    if (code == 7)
+        return at + 1 < available
+            ? ((uint32_t)header[at] << 8 | header[at + 1]) + 1 : 0;
     return 0;
 }
 
@@ -243,10 +263,15 @@ static uint32_t SGFLACSampleRate(uint32_t code, const uint8_t *header, NSUIntege
     static const uint32_t rates[] = { 0, 88200, 176400, 192000, 8000, 16000, 22050, 24000,
         32000, 44100, 48000, 96000 };
     if (code < sizeof(rates) / sizeof(rates[0])) return rates[code];
-    if (code == 12 && available >= 9) return (uint32_t)header[5] + 1;
-    if ((code == 13 || code == 14) && available >= 10)
-        return ((uint32_t)header[5] << 8 | header[6]) + 1;
-    return 0;
+    if (code < 12 || code > 14) return 0;
+    NSUInteger extra = SGFLACNumberExtra(header[4]);
+    if (extra == NSUIntegerMax) return 0;
+    uint32_t blockCode = header[2] >> 4;
+    NSUInteger at = 5 + extra + (blockCode == 6 ? 1 : blockCode == 7 ? 2 : 0);
+    if (code == 12) return at < available ? (uint32_t)header[at] * 1000u : 0;
+    if (at + 1 >= available) return 0;
+    uint32_t value = (uint32_t)header[at] << 8 | header[at + 1];
+    return code == 13 ? value : value * 10u;
 }
 
 static uint32_t SGFLACChannels(uint32_t code) {
@@ -277,17 +302,8 @@ static void SGFLACSeekPoint(NSMutableData *table, uint64_t sample, uint64_t offs
 }
 
 static NSUInteger SGFLACHeaderLength(const uint8_t *header) {
-    uint8_t number = header[4];
-    NSUInteger extra = 0;
-    if (number < 0x80) extra = 0;
-    else if (number < 0xc0) return 0;  // 0x80..0xBF is not a coded frame number
-    else if (number < 0xe0) extra = 1;
-    else if (number < 0xf0) extra = 2;
-    else if (number < 0xf8) extra = 3;
-    else if (number < 0xfc) extra = 4;
-    else if (number < 0xfe) extra = 5;
-    else if (number == 0xfe) extra = 6;
-    else return 0;
+    NSUInteger extra = SGFLACNumberExtra(header[4]);
+    if (extra == NSUIntegerMax) return 0;
     uint32_t code = header[2];
     uint32_t blockSize = code >> 4, rate = code & 0xf;
     NSUInteger blockExtra = blockSize == 6 ? 1 : blockSize == 7 ? 2 : 0;
@@ -332,7 +348,7 @@ static BOOL SGFLACSampleAt(const uint8_t *payload, NSUInteger payloadLen, NSUInt
     if (!SGFLACHeaderValid(header, headerAvail))
         return SGFail(error, 6, @"a frame did not decrypt to FLAC");
     if (infoOut) {
-        uint32_t block = SGFLACBlockSize(header[2] >> 4, header);
+        uint32_t block = SGFLACBlockSize(header[2] >> 4, header, headerAvail);
         infoOut->totalSamples += block;
         infoOut->frames += 1;
         if (!infoOut->sampleRate) {

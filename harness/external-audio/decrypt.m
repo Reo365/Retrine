@@ -211,6 +211,33 @@ static NSData *flacFrame(uint8_t marker) {
     return data;
 }
 
+// A FLAC frame whose two-byte UTF-8 frame number pushes the optional block-size and
+// sample-rate fields past the fixed header positions. That is what a frame-number
+// rollover in a real stream looks like, and where the old parser read the wrong bytes.
+static NSData *flacShiftedFrame(uint8_t marker, uint16_t blockSamples, uint16_t rate) {
+    NSMutableData *data = [NSMutableData dataWithLength:48];
+    uint8_t *bytes = data.mutableBytes;
+    bytes[0] = 0xff; bytes[1] = 0xf8; bytes[2] = 0x7d; bytes[3] = 0x18;  // 16-bit block, 16-bit Hz rate
+    bytes[4] = 0xc0; bytes[5] = 0x80;                                   // two-byte frame number
+    bytes[6] = (uint8_t)((blockSamples - 1) >> 8);
+    bytes[7] = (uint8_t)(blockSamples - 1);
+    bytes[8] = (uint8_t)(rate >> 8);
+    bytes[9] = (uint8_t)rate;
+    uint8_t crc = 0;
+    for (int i = 0; i < 10; i++) crc = fixtureCRC8(crc, bytes[i]);
+    bytes[10] = crc;
+    uint32_t state = 0x9e3779b9u ^ marker;
+    for (NSUInteger i = 11; i < 46; i++) {
+        state = state * 1664525u + 1013904223u;
+        bytes[i] = (uint8_t)(state >> 24) ^ marker;
+    }
+    uint16_t crc16 = 0;
+    for (NSUInteger i = 0; i < 46; i++) crc16 = fixtureCRC16(crc16, bytes[i]);
+    bytes[46] = (uint8_t)(crc16 >> 8);
+    bytes[47] = (uint8_t)crc16;
+    return data;
+}
+
 static NSData *tencV0(uint8_t ivSize) {
     NSMutableData *body = [NSMutableData dataWithLength:22];
     uint8_t *bytes = body.mutableBytes;
@@ -501,6 +528,19 @@ int main(void) {
         NSData *wideClear = SGExternalDecryptCENC(flacWide, key, 0, &error);
         REQUIRE(wideClear != nil && error == nil);
         REQUIRE([flacFrames(wideClear) isEqualToData:expected]);
+
+        // a frame number spanning two UTF-8 bytes moves the optional block-size and rate
+        // fields; STREAMINFO must read the shifted values, not the fixed header offsets
+        NSData *shiftA = flacShiftedFrame(0x44, 680, 48000);
+        NSData *shiftB = flacShiftedFrame(0x55, 1024, 48000);
+        NSMutableData *flacShifted = [movieFor("fLaC", 4096, nil) mutableCopy];
+        [flacShifted appendData:flacFragment(@[shiftA, shiftB], NO, nil, 0, YES, nil, 1)];
+        NSData *shiftedClear = SGExternalDecryptCENC(flacShifted, key, 0, &error);
+        REQUIRE(shiftedClear != nil && error == nil);
+        REQUIRE(flacSays(shiftedClear, 680, 48000, 2, 16, 1704));
+        NSMutableData *shiftExpected = [shiftA mutableCopy];
+        [shiftExpected appendData:shiftB];
+        REQUIRE([flacFrames(shiftedClear) isEqualToData:shiftExpected]);
 
         // an EC-3 trex whose default duration the muxer left at zero is repaired
         NSData *header0 = movie(0);
