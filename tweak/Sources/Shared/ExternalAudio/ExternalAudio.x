@@ -208,6 +208,7 @@ static NSInteger SGExternalMenuQualityForTier(SGAudioTier tier) {
         generation:(NSUInteger)generation;
 - (void)clearCache;
 - (void)retryAfterNetworkChange;
+- (void)stopForRemotePlayback;
 @end
 
 @interface SPTEsperantoCosmosTransport : NSObject
@@ -659,6 +660,7 @@ static void *kItemStatusContext = &kItemStatusContext;
 }
 
 - (void)startPlaybackForState:(SPTPlayerState *)state attempt:(int)attempt {
+    if (SGPlayerPlaybackIsRemote()) return;
     NSString *cacheKey = [self cachedKeyForURI:_uri];
     if (cacheKey) {
         NSDictionary *cached = _sessionCache[cacheKey];
@@ -689,6 +691,7 @@ static void *kItemStatusContext = &kItemStatusContext;
 }
 
 - (void)prefetchNextTrack {
+    if (SGPlayerPlaybackIsRemote()) return;
     if (_prefetching || _fetching) return;
     if (!SGInt(SGKeyExternalAudioPrefetch, 1)) return;
     if (SGInt(SGKeyExternalAudioWiFiOnly, 1) && !sgExternalNotExpensive) return;
@@ -759,7 +762,7 @@ static void *kItemStatusContext = &kItemStatusContext;
         // the prefetched song is the one playing now: move the sound over from the cache
         SPTPlayerState *state = SGPlayerState();
         NSString *playing = state ? SGURIString(state.track.URI) : nil;
-        if (state && state.isPlaying && !state.isPaused
+        if (state && state.isPlaying && !state.isPaused && !SGPlayerPlaybackIsRemote()
             && [playing isEqualToString:nextUri]
             && !_takenOver && !_swapping && !_fetching
             && [SGURIString(state.track.URI) isEqualToString:_uri]) {
@@ -839,6 +842,7 @@ static void *kItemStatusContext = &kItemStatusContext;
 // A prefetch that ended while its song became the current one: the normal playback
 // path takes over (a cache hit when the prefetch landed, a fresh fetch when it failed).
 - (void)handOverFromPrefetch:(NSString *)nextUri {
+    if (SGPlayerPlaybackIsRemote()) return;
     SPTPlayerState *state = SGPlayerState();
     if (!state || state.isPaused || !state.isPlaying) return;
     NSString *playing = SGURIString(state.track.URI);
@@ -850,6 +854,7 @@ static void *kItemStatusContext = &kItemStatusContext;
 
 // A fetch that waited for Wi-Fi tries again the moment the network becomes affordable.
 - (void)retryAfterNetworkChange {
+    if (SGPlayerPlaybackIsRemote()) return;
     if (!_gaveUp || _takenOver || _fetching || _swapping || !_uri) return;
     if (!SGHidden(SGKeyExternalAudio)) return;
     SPTPlayerState *state = SGPlayerState();
@@ -903,6 +908,19 @@ static void *kItemStatusContext = &kItemStatusContext;
     _excludedSource = nil;
     _lastPosition = 0;
     [self endTakeover];
+}
+
+// Spotify Connect is playing on another device: the external file belongs to this iPhone's
+// render chain, so a local AVPlayer or PCM source would sound here alongside the remote
+// device. Drop the session and any in-flight fetch/prefetch until playback returns local.
+- (void)stopForRemotePlayback {
+    BOOL prefetching = _prefetching;
+    _prefetching = NO;
+    _prefetchUri = nil;
+    if (!prefetching && !_uri && !_takenOver && !_swapping && !_fetching && !_pcmMode && !_player)
+        return;
+    SGLog(@"external: playback moved to another device; stopping local external audio");
+    [self dropLastTrack];
 }
 
 - (NSUInteger)advanceGeneration {
@@ -2510,6 +2528,12 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     NSString *uri = SGURIString(state.track.URI);
+    if (SGPlayerPlaybackIsRemote()) {
+        [self stopForRemotePlayback];
+        SGExternalAudioSetStatus(uri.length ? @"External audio: playing on another device"
+                                            : @"Player state: no track URI");
+        return;
+    }
     BOOL enabled = SGHidden(SGKeyExternalAudio);
     double playbackSpeed = state.playbackSpeed;
     BOOL speedChanged = isfinite(playbackSpeed) && fabs(playbackSpeed) > 0.001
@@ -2572,6 +2596,7 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
 }
 
 - (void)playerStateDidReport:(SPTPlayerState *)state {
+    if (SGPlayerPlaybackIsRemote()) return;
     NSString *uri = SGURIString(state.track.URI);
     if (!uri.length || ![uri isEqualToString:_uri]) return;
     double position = SGSingSourcePosition(state);
@@ -2607,6 +2632,10 @@ static NSString *SGExternalRungForQuality(NSInteger quality) {
 }
 
 - (void)fetchAndTakeOver:(SPTPlayerState *)state attempt:(int)attempt {
+    if (SGPlayerPlaybackIsRemote()) {
+        _fetching = NO;
+        return;
+    }
     // The Wi-Fi-only gate: on the metered kind the fetch waits, Spotify's own audio
     // plays, and the monitor retries the moment the network becomes affordable.
     if (SGInt(SGKeyExternalAudioWiFiOnly, 1) && !sgExternalNotExpensive) {
@@ -2962,6 +2991,20 @@ void SGExternalAudioSelectQuality(NSInteger quality) {
     dispatch_async(dispatch_get_main_queue(), ^{
         sg_coordinator = [SGExternalCoordinator new];
         SGAddPlayerStateObserver(sg_coordinator);
+        [NSNotificationCenter.defaultCenter addObserverForName:
+            SGPlayerPlaybackLocationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(NSNotification *note) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!sg_coordinator) return;
+                    if (SGPlayerPlaybackIsRemote()) {
+                        [sg_coordinator stopForRemotePlayback];
+                        SGExternalAudioSetStatus(@"External audio: playing on another device");
+                        return;
+                    }
+                    SPTPlayerState *live = SGPlayerState();
+                    if (live) [sg_coordinator playerStateDidChange:live];
+                });
+            }];
         SPTPlayerState *state = SGPlayerState();
         if (state) [sg_coordinator playerStateDidChange:state];
         else SGExternalAudioSetStatus(@"Coordinator: waiting for player state");
